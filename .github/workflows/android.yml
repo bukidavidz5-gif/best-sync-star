@@ -27,7 +27,13 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Gradle permission
-        run: chmod +x gradlew
+  run: chmod +x gradlew
+
+- name: Check Gradle
+  run: gradle --version
+
+- name: Build APK
+  run: gradle assembleDebug
 
       - name: Build APK
         run: ./gradlew assembleDebug
