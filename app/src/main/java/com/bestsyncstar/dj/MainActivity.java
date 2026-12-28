@@ -47,6 +47,13 @@ public class MainActivity extends Activity {
     final int PANEL = Color.rgb(22, 22, 25);
     final int GREY = Color.rgb(145, 145, 150);
 
+    // A JOG WHEEL INTERFÉSZ HELYES HELYE
+    interface OnJogSeekListener {
+        int getCurrentPosition();
+        int getDuration();
+        void onSeek(int position);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -150,7 +157,7 @@ public class MainActivity extends Activity {
         JogWheelView wheel = new JogWheelView(this, color);
 
         wheel.setOnJogSeekListener(
-            new JogWheelView.OnJogSeekListener() {
+            new OnJogSeekListener() {
 
                 public int getCurrentPosition() {
                     try {
@@ -769,12 +776,6 @@ public class MainActivity extends Activity {
 
         OnJogSeekListener listener;
 
-        interface OnJogSeekListener {
-            int getCurrentPosition();
-            int getDuration();
-            void onSeek(int position);
-        }
-
         JogWheelView(Activity context, int color) {
             super(context);
             this.color = color;
@@ -834,7 +835,7 @@ public class MainActivity extends Activity {
                         totalDelta += delta;
                         rotation += delta;
 
-                        // 360 fok = 10 másodperc
+                        // 360 fok = 10 masodperc
                         int offset = (int)(
                             totalDelta * 10000f / 360f
                         );
