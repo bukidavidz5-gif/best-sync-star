@@ -1,3 +1,4 @@
+
 package com.bestsyncstar.dj;
 
 import android.app.Activity;
@@ -6,6 +7,8 @@ import android.content.Intent;
 import android.net.Uri;
 import android.media.MediaPlayer;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
@@ -15,12 +18,15 @@ import android.widget.*;
 public class MainActivity extends Activity {
 
     MediaPlayer playerA, playerB;
+
     TextView statusA, statusB, masterStatus;
     SeekBar crossfader;
 
-    int cyan = Color.rgb(0, 220, 255);
-    int purple = Color.rgb(180, 80, 255);
-    int dark = Color.rgb(15, 18, 27);
+    final int RED = Color.rgb(255, 25, 45);
+    final int WHITE = Color.WHITE;
+    final int BLACK = Color.rgb(8, 8, 10);
+    final int PANEL = Color.rgb(22, 22, 25);
+    final int GREY = Color.rgb(145, 145, 150);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -35,11 +41,11 @@ public class MainActivity extends Activity {
         buildInterface();
     }
 
-    GradientDrawable background(int color) {
+    GradientDrawable background(int color, int edge) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
-        d.setCornerRadius(22);
-        d.setStroke(2, cyan);
+        d.setCornerRadius(15);
+        d.setStroke(2, edge);
         return d;
     }
 
@@ -53,121 +59,243 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    Button button(String value) {
+    Button button(String value, int edge) {
         Button b = new Button(this);
         b.setText(value);
-        b.setTextColor(Color.WHITE);
-        b.setBackground(background(Color.rgb(35, 40, 55)));
+        b.setTextColor(WHITE);
+        b.setTextSize(12);
+        b.setBackground(background(PANEL, edge));
         return b;
     }
 
-    void buildInterface() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(10, 8, 10, 8);
-        root.setBackgroundColor(dark);
+    LinearLayout vertical() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
 
-        TextView title = text("BEST SYNC STAR", 25, cyan);
+    LinearLayout horizontal() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER);
+        return l;
+    }
+
+    void buildInterface() {
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(BLACK);
+
+        LinearLayout root = vertical();
+        root.setPadding(10, 8, 10, 15);
+
+        TextView title = text("PRO SYNC", 29, RED);
         root.addView(title);
 
-        TextView subtitle = text(
-            "PROFESSIONAL DJ MIXING STUDIO", 10, Color.LTGRAY);
-        root.addView(subtitle);
+        root.addView(text(
+            "PROFESSIONAL DJ MIXING STUDIO",
+            10, GREY));
 
-        LinearLayout decks = new LinearLayout(this);
-        decks.setOrientation(LinearLayout.HORIZONTAL);
+        // DECK A
+        root.addView(createDeck(
+            "DECK A  |  RED",
+            RED, true
+        ));
 
-        LinearLayout deckA = createDeck("DECK A", cyan, true);
-        LinearLayout deckB = createDeck("DECK B", purple, false);
+        // DECK B
+        root.addView(createDeck(
+            "DECK B  |  WHITE",
+            WHITE, false
+        ));
 
-        decks.addView(deckA, new LinearLayout.LayoutParams(
-            0, 0, 1));
-        decks.addView(deckB, new LinearLayout.LayoutParams(
-            0, 0, 1));
+        // SPLIT EQ
+        root.addView(text(
+            "DUAL CHANNEL EQUALIZER",
+            18, WHITE
+        ));
 
-        root.addView(decks, new LinearLayout.LayoutParams(
-            -1, 0, 1));
+        LinearLayout equalizers = horizontal();
 
-        TextView crossTitle = text("CROSSFADER", 14, cyan);
-        root.addView(crossTitle);
+        equalizers.addView(
+            createEQ("DECK A", RED),
+            new LinearLayout.LayoutParams(0,
+                -2, 1));
+
+        equalizers.addView(
+            createEQ("DECK B", WHITE),
+            new LinearLayout.LayoutParams(0,
+                -2, 1));
+
+        root.addView(equalizers);
+
+        // CROSSFADER
+        root.addView(text(
+            "MASTER CROSSFADER",
+            16, RED
+        ));
 
         crossfader = new SeekBar(this);
         crossfader.setMax(100);
         crossfader.setProgress(50);
         crossfader.setProgressTintList(
-            android.content.res.ColorStateList.valueOf(cyan));
+            android.content.res.ColorStateList.valueOf(RED));
+
         crossfader.setOnSeekBarChangeListener(
             new SeekBar.OnSeekBarChangeListener() {
+
                 public void onProgressChanged(
-                    SeekBar seekBar, int progress,
-                    boolean fromUser) {
-                    updateMixer(progress);
+                    SeekBar s, int p, boolean user) {
+                    updateMixer(p);
                 }
+
                 public void onStartTrackingTouch(SeekBar s) {}
                 public void onStopTrackingTouch(SeekBar s) {}
             });
 
         root.addView(crossfader);
 
-        masterStatus = text("MASTER MIXER  |  READY", 12,
-            Color.WHITE);
+        masterStatus = text(
+            "MASTER MIXER | READY",
+            13, WHITE
+        );
         root.addView(masterStatus);
 
-        setContentView(root);
+        // EFFECTS
+        root.addView(text("DJ EFFECTS", 17, RED));
+
+        LinearLayout effects = horizontal();
+
+        String[] names = {
+            "ECHO", "FILTER", "REVERB",
+            "SAMPLER", "REC"
+        };
+
+        for (String name : names) {
+            Button b = button(name, RED);
+            effects.addView(b,
+                new LinearLayout.LayoutParams(
+                    0, 55, 1));
+        }
+
+        root.addView(effects);
+
+        scroll.addView(root);
+        setContentView(scroll);
     }
 
-    LinearLayout createDeck(String name, int color,
-                            boolean first) {
+    LinearLayout createDeck(
+        String name, int color, boolean first) {
 
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setGravity(Gravity.CENTER);
-        panel.setPadding(6, 8, 6, 8);
-        panel.setBackground(background(
-            Color.rgb(25, 29, 42)));
+        LinearLayout panel = vertical();
+        panel.setPadding(8, 10, 8, 10);
+        panel.setBackground(background(PANEL, color));
 
-        TextView heading = text(name, 22, color);
-        panel.addView(heading);
+        panel.addView(text(name, 19, color));
 
-        TextView wheel = text("◎", 82, color);
-        panel.addView(wheel);
+        // HANGSAV
+        panel.addView(text(
+            "WAVEFORM  |  1 - 8 BEATS",
+            11, WHITE
+        ));
 
-        TextView status = text("Nincs betöltött zene",
-            11, Color.WHITE);
+        BeatView waveform = new BeatView(this, color);
+
+        panel.addView(waveform,
+            new LinearLayout.LayoutParams(
+                -1, 105));
+
+        TextView status = text(
+            "NINCS BETÖLTÖTT ZENE",
+            12, WHITE
+        );
 
         if (first) statusA = status;
         else statusB = status;
 
         panel.addView(status);
 
-        Button load = button("LOAD MUSIC");
-        panel.addView(load);
+        TextView wheel = text(
+            "◎",
+            65, color
+        );
 
-        load.setOnClickListener(v -> chooseMusic(first));
+        panel.addView(wheel);
 
-        Button play = button("PLAY / PAUSE");
-        panel.addView(play);
+        LinearLayout controls = horizontal();
 
-        play.setOnClickListener(v -> togglePlayer(first));
+        Button load = button("LOAD MUSIC", color);
+        Button play = button("PLAY / PAUSE", color);
+
+        controls.addView(load,
+            new LinearLayout.LayoutParams(
+                0, 55, 1));
+
+        controls.addView(play,
+            new LinearLayout.LayoutParams(
+                0, 55, 1));
+
+        panel.addView(controls);
+
+        load.setOnClickListener(v ->
+            chooseMusic(first));
+
+        play.setOnClickListener(v ->
+            togglePlayer(first));
+
+        return panel;
+    }
+
+    LinearLayout createEQ(String name, int color) {
+
+        LinearLayout panel = vertical();
+        panel.setPadding(5, 8, 5, 8);
+        panel.setBackground(background(PANEL, color));
+
+        panel.addView(text(name, 15, color));
+
+        String[] labels = {
+            "BASS", "MID", "TREBLE"
+        };
+
+        for (String label : labels) {
+
+            panel.addView(text(label, 12, WHITE));
+
+            SeekBar seek = new SeekBar(this);
+            seek.setMax(100);
+            seek.setProgress(50);
+
+            seek.setProgressTintList(
+                android.content.res.ColorStateList.valueOf(color));
+
+            panel.addView(seek);
+        }
 
         return panel;
     }
 
     void chooseMusic(boolean first) {
+
         Intent intent = new Intent(
             Intent.ACTION_OPEN_DOCUMENT);
+
         intent.setType("audio/*");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        startActivityForResult(intent, first ? 101 : 102);
+
+        startActivityForResult(
+            intent, first ? 101 : 102);
     }
 
     @Override
-    protected void onActivityResult(int requestCode,
-                                    int resultCode,
-                                    Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
+    protected void onActivityResult(
+        int requestCode, int resultCode, Intent data) {
 
-        if (resultCode != RESULT_OK || data == null) return;
+        super.onActivityResult(
+            requestCode, resultCode, data);
+
+        if (resultCode != RESULT_OK || data == null)
+            return;
 
         Uri uri = data.getData();
         if (uri == null) return;
@@ -176,47 +304,46 @@ public class MainActivity extends Activity {
         if (!first && requestCode != 102) return;
 
         try {
-            if (first && playerA != null) {
-                playerA.release();
-                playerA = null;
-            }
 
-            if (!first && playerB != null) {
-                playerB.release();
-                playerB = null;
+            MediaPlayer old = first ? playerA : playerB;
+
+            if (old != null) {
+                old.release();
+                if (first) playerA = null;
+                else playerB = null;
             }
 
             MediaPlayer mp = new MediaPlayer();
             mp.setDataSource(this, uri);
 
+            TextView status = first ? statusA : statusB;
+            status.setText("LOADING...");
+
             mp.setOnPreparedListener(p -> {
+
+                if (first) playerA = p;
+                else playerB = p;
+
                 p.start();
-                if (first) {
-                    playerA = p;
-                    statusA.setText("DECK A - PLAYING");
-                } else {
-                    playerB = p;
-                    statusB.setText("DECK B - PLAYING");
-                }
+
+                status.setText(first
+                    ? "DECK A - PLAYING"
+                    : "DECK B - PLAYING");
+
                 updateMixer(crossfader.getProgress());
                 masterStatus.setText("MUSIC PLAYING");
             });
 
             mp.setOnCompletionListener(p -> {
-                if (first) statusA.setText("DECK A - FINISHED");
-                else statusB.setText("DECK B - FINISHED");
+                status.setText("PLAYBACK FINISHED");
             });
 
             mp.setOnErrorListener((p, what, extra) -> {
-                if (first) statusA.setText("Playback error");
-                else statusB.setText("Playback error");
+                status.setText("PLAYBACK ERROR");
                 return true;
             });
 
             mp.prepareAsync();
-
-            if (first) statusA.setText("Loading...");
-            else statusB.setText("Loading...");
 
         } catch (Exception e) {
             Toast.makeText(this,
@@ -226,6 +353,7 @@ public class MainActivity extends Activity {
     }
 
     void togglePlayer(boolean first) {
+
         MediaPlayer mp = first ? playerA : playerB;
 
         if (mp == null) {
@@ -241,25 +369,87 @@ public class MainActivity extends Activity {
             mp.start();
         }
 
-        if (first) {
-            statusA.setText(mp.isPlaying()
-                ? "DECK A - PLAYING" : "DECK A - PAUSED");
-        } else {
-            statusB.setText(mp.isPlaying()
-                ? "DECK B - PLAYING" : "DECK B - PAUSED");
-        }
+        TextView status = first ? statusA : statusB;
+
+        status.setText(mp.isPlaying()
+            ? "PLAYING"
+            : "PAUSED");
     }
 
     void updateMixer(int progress) {
+
         float a = (100 - progress) / 100f;
         float b = progress / 100f;
 
-        if (playerA != null) playerA.setVolume(a, a);
-        if (playerB != null) playerB.setVolume(b, b);
+        if (playerA != null)
+            playerA.setVolume(a, a);
+
+        if (playerB != null)
+            playerB.setVolume(b, b);
+    }
+
+    // 8 UTMOS HANGSAV
+    class BeatView extends View {
+
+        Paint paint = new Paint(3);
+        int color;
+
+        BeatView(Activity context, int color) {
+            super(context);
+            this.color = color;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+
+            super.onDraw(canvas);
+
+            float w = getWidth();
+            float h = getHeight();
+
+            paint.setColor(Color.rgb(5, 5, 7));
+            canvas.drawRect(0, 0, w, h, paint);
+
+            paint.setColor(color);
+            paint.setStrokeWidth(2);
+
+            for (int i = 0; i < 8; i++) {
+
+                float x = w * i / 8f;
+
+                canvas.drawLine(
+                    x, 0, x, h, paint);
+
+                paint.setTextSize(15);
+                canvas.drawText(
+                    String.valueOf(i + 1),
+                    x + 5, 17, paint);
+
+                for (int j = 0; j < 5; j++) {
+
+                    float center = h / 2f;
+                    float offset = (float)
+                        (Math.abs(Math.sin(
+                            (i * 5 + j) * 2.1)) * 22);
+
+                    float bx = x + w / 40f * j + 4;
+
+                    canvas.drawLine(
+                        bx, center - offset,
+                        bx, center + offset,
+                        paint);
+                }
+            }
+
+            paint.setStrokeWidth(3);
+            canvas.drawLine(
+                w, 0, w, h, paint);
+        }
     }
 
     @Override
     protected void onDestroy() {
+
         super.onDestroy();
 
         if (playerA != null) {
