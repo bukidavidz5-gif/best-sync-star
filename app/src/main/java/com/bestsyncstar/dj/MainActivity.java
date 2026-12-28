@@ -4,11 +4,15 @@ package com.bestsyncstar.dj;
 import android.app.Activity;
 import android.os.Bundle;
 import android.os.Build;
+import android.os.Handler;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.media.MediaPlayer;
 import android.media.PlaybackParams;
+import android.media.MediaExtractor;
+import android.media.MediaCodec;
+import android.media.MediaFormat;
 import android.media.audiofx.Equalizer;
 import android.graphics.Color;
 import android.graphics.Canvas;
@@ -21,6 +25,9 @@ import android.view.View;
 import android.widget.*;
 import android.content.res.ColorStateList;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -31,26 +38,43 @@ public class MainActivity extends Activity {
     TextView statusA, statusB, masterStatus;
     TextView bpmTextA, bpmTextB;
 
-    SeekBar crossfader;
-    SeekBar volumeA, volumeB;
+    SeekBar crossfader, volumeA, volumeB;
     SeekBar bpmSeekA, bpmSeekB;
 
     SeekBar[] eqA = new SeekBar[3];
     SeekBar[] eqB = new SeekBar[3];
 
+    WaveformView waveformA, waveformB;
+
     int bpmA = 120;
     int bpmB = 120;
 
-    float syncSpeed = 1.0f;
-
+    float syncSpeed = 1f;
     boolean syncActive = false;
     boolean masterIsA = true;
 
-    final int RED = Color.rgb(255, 25, 45);
+    int[] cueA = {-1, -1, -1};
+    int[] cueB = {-1, -1, -1};
+
+    boolean loopA = false;
+    boolean loopB = false;
+
+    int loopStartA = 0;
+    int loopStartB = 0;
+
+    int loopLengthA = 0;
+    int loopLengthB = 0;
+
+    final Handler handler = new Handler();
+
+    final int RED = Color.rgb(255, 55, 75);
+    final int BLUE = Color.rgb(45, 175, 255);
     final int WHITE = Color.WHITE;
-    final int BLACK = Color.rgb(8, 8, 10);
-    final int PANEL = Color.rgb(22, 22, 25);
-    final int GREY = Color.rgb(145, 145, 150);
+    final int BLACK = Color.rgb(7, 9, 13);
+    final int PANEL = Color.rgb(19, 23, 30);
+    final int GREY = Color.rgb(135, 145, 160);
+
+    Runnable updateRunnable;
 
     interface OnJogSeekListener {
         int getCurrentPosition();
@@ -73,13 +97,14 @@ public class MainActivity extends Activity {
         );
 
         buildInterface();
+        startDisplayUpdates();
     }
 
     GradientDrawable background(int color, int edge) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
-        d.setCornerRadius(15);
-        d.setStroke(2, edge);
+        d.setCornerRadius(12);
+        d.setStroke(1, edge);
         return d;
     }
 
@@ -97,9 +122,11 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(value);
         b.setTextColor(WHITE);
-        b.setTextSize(11);
+        b.setTextSize(10);
         b.setAllCaps(false);
-        b.setPadding(3, 0, 3, 0);
+        b.setPadding(2, 0, 2, 0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
         b.setBackground(background(PANEL, edge));
         return b;
     }
@@ -113,29 +140,92 @@ public class MainActivity extends Activity {
     LinearLayout horizontal() {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.HORIZONTAL);
-        l.setGravity(Gravity.CENTER);
+        l.setGravity(Gravity.CENTER_VERTICAL);
         return l;
     }
 
     void buildInterface() {
 
-        LinearLayout root = horizontal();
-        root.setPadding(7, 7, 7, 7);
+        LinearLayout root = vertical();
+        root.setPadding(5, 4, 5, 4);
         root.setBackgroundColor(BLACK);
 
+        // FELSŐ FEJLÉC
+
+        LinearLayout header = horizontal();
+        header.setBackground(background(
+            Color.rgb(15, 19, 26), RED
+        ));
+
+        TextView logo = text(
+            "BEST SYNC STAR", 17, WHITE
+        );
+
+        header.addView(
+            logo,
+            new LinearLayout.LayoutParams(0, 30, 1)
+        );
+
+        header.addView(
+            text("DUAL DJ SYSTEM", 10, GREY),
+            new LinearLayout.LayoutParams(0, 30, 1)
+        );
+
+        header.addView(
+            text("PRO MIXER", 11, RED),
+            new LinearLayout.LayoutParams(0, 30, 1)
+        );
+
+        root.addView(header);
+
+        // KÉT WAVEFORM
+
+        LinearLayout waves = vertical();
+        waves.setPadding(3, 3, 3, 3);
+        waves.setBackground(background(
+            Color.rgb(10, 13, 19), GREY
+        ));
+
+        waveformA = new WaveformView(this, RED);
+        waveformB = new WaveformView(this, BLUE);
+
+        waves.addView(
+            waveformA,
+            new LinearLayout.LayoutParams(-1, 39)
+        );
+
+        waves.addView(
+            waveformB,
+            new LinearLayout.LayoutParams(-1, 39)
+        );
+
         root.addView(
+            waves,
+            new LinearLayout.LayoutParams(-1, 84)
+        );
+
+        // ALSÓ DJ FELÜLET
+
+        LinearLayout decks = horizontal();
+
+        decks.addView(
             createDeck("DECK A", RED, true),
-            new LinearLayout.LayoutParams(0, -1, 1.15f)
+            new LinearLayout.LayoutParams(0, -1, 1.2f)
         );
 
-        root.addView(
+        decks.addView(
             createMixer(),
-            new LinearLayout.LayoutParams(0, -1, 0.85f)
+            new LinearLayout.LayoutParams(0, -1, 0.8f)
+        );
+
+        decks.addView(
+            createDeck("DECK B", BLUE, false),
+            new LinearLayout.LayoutParams(0, -1, 1.2f)
         );
 
         root.addView(
-            createDeck("DECK B", WHITE, false),
-            new LinearLayout.LayoutParams(0, -1, 1.15f)
+            decks,
+            new LinearLayout.LayoutParams(0, 0, 1)
         );
 
         setContentView(root);
@@ -145,18 +235,19 @@ public class MainActivity extends Activity {
         String name, int color, boolean first) {
 
         LinearLayout panel = vertical();
-
-        panel.setPadding(7, 5, 7, 5);
-        panel.setGravity(Gravity.CENTER);
+        panel.setPadding(4, 3, 4, 3);
         panel.setBackground(background(PANEL, color));
 
-        panel.addView(text(name, 22, color));
+        TextView title = text(name, 16, color);
 
-        panel.addView(text(
-            "PROFESSIONAL DJ DECK", 9, GREY));
+        panel.addView(
+            title,
+            new LinearLayout.LayoutParams(-1, 23)
+        );
 
-        panel.addView(text(
-            "JOG WHEEL | TOUCH TO SEARCH", 10, WHITE));
+        LinearLayout top = horizontal();
+
+        // JOG WHEEL
 
         JogWheelView wheel = new JogWheelView(this, color);
 
@@ -165,78 +256,87 @@ public class MainActivity extends Activity {
 
                 public int getCurrentPosition() {
                     try {
-                        MediaPlayer mp = first ? playerA : playerB;
-                        if (mp != null) return mp.getCurrentPosition();
+                        MediaPlayer mp =
+                            first ? playerA : playerB;
+
+                        if (mp != null)
+                            return mp.getCurrentPosition();
+
                     } catch (Exception ignored) {}
+
                     return 0;
                 }
 
                 public int getDuration() {
                     try {
-                        MediaPlayer mp = first ? playerA : playerB;
-                        if (mp != null) return mp.getDuration();
+                        MediaPlayer mp =
+                            first ? playerA : playerB;
+
+                        if (mp != null)
+                            return mp.getDuration();
+
                     } catch (Exception ignored) {}
+
                     return 0;
                 }
 
                 public void onSeek(int position) {
                     try {
-                        MediaPlayer mp = first ? playerA : playerB;
-                        if (mp != null) mp.seekTo(position);
+                        MediaPlayer mp =
+                            first ? playerA : playerB;
+
+                        if (mp != null)
+                            mp.seekTo(position);
+
                     } catch (Exception ignored) {}
                 }
             }
         );
 
-        panel.addView(
+        top.addView(
             wheel,
-            new LinearLayout.LayoutParams(-1, 105)
+            new LinearLayout.LayoutParams(95, 92)
         );
 
-        TextView status = text(
-            "NINCS BETÖLTÖTT ZENE", 11, WHITE);
+        // DECK VEZÉRLŐK
 
-        if (first) statusA = status;
-        else statusB = status;
-
-        panel.addView(status);
-
-        LinearLayout controls = horizontal();
+        LinearLayout controls = vertical();
+        controls.setPadding(3, 0, 3, 0);
 
         Button load = button("LOAD MUSIC", color);
         Button play = button("PLAY / PAUSE", color);
 
         controls.addView(
             load,
-            new LinearLayout.LayoutParams(0, 43, 1)
+            new LinearLayout.LayoutParams(-1, 32)
         );
 
         controls.addView(
             play,
-            new LinearLayout.LayoutParams(0, 43, 1)
+            new LinearLayout.LayoutParams(-1, 32)
         );
 
-        panel.addView(controls);
-
-        load.setOnClickListener(v -> chooseMusic(first));
-        play.setOnClickListener(v -> togglePlayer(first));
-
-        panel.addView(text("MANUAL BPM", 12, color));
-
-        TextView bpmText = text("120 BPM", 18, color);
+        TextView bpmText = text("120 BPM", 17, color);
 
         if (first) bpmTextA = bpmText;
         else bpmTextB = bpmText;
 
-        panel.addView(bpmText);
+        controls.addView(
+            bpmText,
+            new LinearLayout.LayoutParams(-1, 23)
+        );
 
         SeekBar bpmSeek = new SeekBar(this);
         bpmSeek.setMax(120);
         bpmSeek.setProgress(60);
         bpmSeek.setProgressTintList(
-            ColorStateList.valueOf(color));
+            ColorStateList.valueOf(color)
+        );
 
-        panel.addView(bpmSeek);
+        controls.addView(
+            bpmSeek,
+            new LinearLayout.LayoutParams(-1, 25)
+        );
 
         if (first) bpmSeekA = bpmSeek;
         else bpmSeekB = bpmSeek;
@@ -260,12 +360,85 @@ public class MainActivity extends Activity {
 
                 public void onStartTrackingTouch(SeekBar s) {}
                 public void onStopTrackingTouch(SeekBar s) {}
+            }
+        );
+
+        top.addView(
+            controls,
+            new LinearLayout.LayoutParams(0, -1, 1)
+        );
+
+        panel.addView(
+            top,
+            new LinearLayout.LayoutParams(-1, 94)
+        );
+
+        // ÁLLAPOT
+
+        TextView status = text(
+            "NO TRACK LOADED", 9, WHITE
+        );
+
+        if (first) statusA = status;
+        else statusB = status;
+
+        panel.addView(
+            status,
+            new LinearLayout.LayoutParams(-1, 18)
+        );
+
+        load.setOnClickListener(v -> chooseMusic(first));
+        play.setOnClickListener(v -> togglePlayer(first));
+
+        // HOT CUE
+
+        LinearLayout cueRow = horizontal();
+
+        for (int i = 0; i < 3; i++) {
+
+            final int index = i;
+
+            Button cue = button(
+                "CUE " + (i + 1), color
+            );
+
+            cueRow.addView(
+                cue,
+                new LinearLayout.LayoutParams(0, 29, 1)
+            );
+
+            cue.setOnClickListener(v -> {
+                handleCue(first, index);
             });
+        }
 
-        panel.addView(text(
-            "CHANNEL EQUALIZER", 13, color));
+        panel.addView(cueRow);
 
-        panel.addView(createEQ(name, color, first));
+        // LOOP
+
+        Button loopButton = button(
+            "4 BEAT LOOP", color
+        );
+
+        panel.addView(
+            loopButton,
+            new LinearLayout.LayoutParams(-1, 29)
+        );
+
+        loopButton.setOnClickListener(v -> {
+            toggleLoop(first);
+            loopButton.setText(
+                isLooping(first) ? "LOOP ACTIVE" : "4 BEAT LOOP"
+            );
+        });
+
+        // EQ
+
+        panel.addView(
+            text("3 BAND EQUALIZER", 10, color)
+        );
+
+        panel.addView(createEQ(color, first));
 
         return panel;
     }
@@ -273,33 +446,28 @@ public class MainActivity extends Activity {
     LinearLayout createMixer() {
 
         LinearLayout mixer = vertical();
-
-        mixer.setPadding(6, 5, 6, 5);
+        mixer.setPadding(4, 3, 4, 3);
         mixer.setGravity(Gravity.CENTER);
         mixer.setBackground(background(
-            Color.rgb(15, 15, 19), RED));
+            Color.rgb(12, 16, 23), RED
+        ));
 
-        mixer.addView(text("MASTER", 19, RED));
-        mixer.addView(text("MIXER", 19, WHITE));
+        mixer.addView(text("MASTER", 17, WHITE));
+        mixer.addView(text("MIXER", 15, RED));
 
-        View line = new View(this);
-        line.setBackgroundColor(RED);
-
-        mixer.addView(
-            line,
-            new LinearLayout.LayoutParams(-1, 2)
-        );
-
-        mixer.addView(text("CROSSFADER", 12, WHITE));
-        mixer.addView(text("A  ◀     ▶  B", 12, GREY));
+        mixer.addView(text("CROSSFADER", 10, GREY));
 
         crossfader = new SeekBar(this);
         crossfader.setMax(100);
         crossfader.setProgress(50);
         crossfader.setProgressTintList(
-            ColorStateList.valueOf(RED));
+            ColorStateList.valueOf(RED)
+        );
 
-        mixer.addView(crossfader);
+        mixer.addView(
+            crossfader,
+            new LinearLayout.LayoutParams(-1, 28)
+        );
 
         crossfader.setOnSeekBarChangeListener(
             new SeekBar.OnSeekBarChangeListener() {
@@ -311,90 +479,572 @@ public class MainActivity extends Activity {
 
                 public void onStartTrackingTouch(SeekBar s) {}
                 public void onStopTrackingTouch(SeekBar s) {}
-            });
-
-        View line2 = new View(this);
-        line2.setBackgroundColor(GREY);
-
-        mixer.addView(
-            line2,
-            new LinearLayout.LayoutParams(-1, 1)
+            }
         );
 
-        mixer.addView(text(
-            "CHANNEL VOLUME", 12, WHITE));
-
-        mixer.addView(text("DECK A", 11, RED));
+        mixer.addView(text("A VOLUME", 9, RED));
 
         volumeA = new SeekBar(this);
         volumeA.setMax(100);
         volumeA.setProgress(100);
         volumeA.setProgressTintList(
-            ColorStateList.valueOf(RED));
+            ColorStateList.valueOf(RED)
+        );
 
         mixer.addView(volumeA);
 
-        mixer.addView(text("DECK B", 11, WHITE));
+        mixer.addView(text("B VOLUME", 9, BLUE));
 
         volumeB = new SeekBar(this);
         volumeB.setMax(100);
         volumeB.setProgress(100);
         volumeB.setProgressTintList(
-            ColorStateList.valueOf(WHITE));
+            ColorStateList.valueOf(BLUE)
+        );
 
         mixer.addView(volumeB);
 
         volumeA.setOnSeekBarChangeListener(volumeListener());
         volumeB.setOnSeekBarChangeListener(volumeListener());
 
-        View line3 = new View(this);
-        line3.setBackgroundColor(RED);
-
-        mixer.addView(
-            line3,
-            new LinearLayout.LayoutParams(-1, 2)
-        );
-
-        mixer.addView(text("TWO WAY BPM SYNC", 13, RED));
+        mixer.addView(text("BPM SYNC", 11, WHITE));
 
         Button syncA = button("SYNC A → B", RED);
-
         mixer.addView(
             syncA,
-            new LinearLayout.LayoutParams(-1, 43)
+            new LinearLayout.LayoutParams(-1, 34)
         );
-
         syncA.setOnClickListener(v -> syncAToB());
 
-        Button syncB = button("SYNC B → A", WHITE);
-
+        Button syncB = button("SYNC B → A", BLUE);
         mixer.addView(
             syncB,
-            new LinearLayout.LayoutParams(-1, 43)
+            new LinearLayout.LayoutParams(-1, 34)
         );
-
         syncB.setOnClickListener(v -> syncBToA());
 
-        Button resetButton = button("RESET SYNC", WHITE);
-
+        Button reset = button("RESET SYNC", GREY);
         mixer.addView(
-            resetButton,
-            new LinearLayout.LayoutParams(-1, 40)
+            reset,
+            new LinearLayout.LayoutParams(-1, 30)
         );
+        reset.setOnClickListener(v -> resetSync());
 
-        resetButton.setOnClickListener(v -> resetSync());
-
-        masterStatus = text("MASTER READY", 12, WHITE);
+        masterStatus = text("READY", 10, WHITE);
         mixer.addView(masterStatus);
 
         mixer.addView(text(
-            "BEST SYNC STAR", 11, RED));
+            "BEST SYNC STAR", 9, RED
+        ));
 
         return mixer;
     }
 
-    // BPM ÉS ÜTEMFÁZIS SZINKRON
-    // A MASTER tempójához igazítja a SLAVE decket.
+    LinearLayout createEQ(int color, boolean first) {
+
+        LinearLayout panel = vertical();
+
+        String[] labels = {"BASS", "MID", "TREBLE"};
+
+        for (int i = 0; i < 3; i++) {
+
+            LinearLayout row = horizontal();
+
+            row.addView(
+                text(labels[i], 8, color),
+                new LinearLayout.LayoutParams(43, 22)
+            );
+
+            SeekBar seek = new SeekBar(this);
+            seek.setMax(100);
+            seek.setProgress(50);
+            seek.setProgressTintList(
+                ColorStateList.valueOf(color)
+            );
+
+            row.addView(
+                seek,
+                new LinearLayout.LayoutParams(0, 22, 1)
+            );
+
+            panel.addView(row);
+
+            if (first) eqA[i] = seek;
+            else eqB[i] = seek;
+
+            seek.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+
+                    public void onProgressChanged(
+                        SeekBar s, int p, boolean user) {
+                        applyEQ(first);
+                    }
+
+                    public void onStartTrackingTouch(SeekBar s) {}
+                    public void onStopTrackingTouch(SeekBar s) {}
+                }
+            );
+        }
+
+        return panel;
+    }
+
+    // ZENE BETÖLTÉSE
+
+    void chooseMusic(boolean first) {
+
+        Intent intent = new Intent(
+            Intent.ACTION_OPEN_DOCUMENT
+        );
+
+        intent.setType("audio/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+        startActivityForResult(intent, first ? 101 : 102);
+    }
+
+    @Override
+    protected void onActivityResult(
+        int requestCode, int resultCode, Intent data) {
+
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (resultCode != RESULT_OK || data == null)
+            return;
+
+        Uri uri = data.getData();
+
+        if (uri == null) return;
+
+        boolean first = requestCode == 101;
+
+        if (!first && requestCode != 102) return;
+
+        try {
+
+            releaseDeck(first);
+
+            MediaPlayer mp = new MediaPlayer();
+
+            mp.setDataSource(this, uri);
+
+            TextView status = first ? statusA : statusB;
+
+            status.setText("LOADING TRACK...");
+
+            mp.setOnPreparedListener(p -> {
+
+                if (first) playerA = p;
+                else playerB = p;
+
+                try {
+
+                    Equalizer eq = new Equalizer(
+                        0, p.getAudioSessionId()
+                    );
+
+                    eq.setEnabled(true);
+
+                    if (first) equalizerA = eq;
+                    else equalizerB = eq;
+
+                    applyEQ(first);
+
+                } catch (Exception e) {
+                    Toast.makeText(this,
+                        "EQ nem támogatott",
+                        Toast.LENGTH_SHORT).show();
+                }
+
+                p.start();
+
+                status.setText(first
+                    ? "DECK A - PLAYING"
+                    : "DECK B - PLAYING");
+
+                updateMixer(crossfader.getProgress());
+
+                masterStatus.setText("MUSIC PLAYING");
+
+            });
+
+            mp.setOnCompletionListener(p -> {
+                status.setText("TRACK FINISHED");
+            });
+
+            mp.setOnErrorListener((p, what, extra) -> {
+                status.setText("PLAYBACK ERROR");
+                return true;
+            });
+
+            if (first) playerA = mp;
+            else playerB = mp;
+
+            mp.prepareAsync();
+
+            // VALÓDI HANGMINTA ALAPÚ WAVEFORM ELŐÁLLÍTÁSA
+
+            decodeWaveform(uri, first);
+
+        } catch (Exception e) {
+
+            Toast.makeText(this,
+                "Nem sikerült betölteni a zenét",
+                Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // HANGFÁJL DEKÓDOLÁSA WAVEFORMHOZ
+
+    void decodeWaveform(Uri uri, boolean first) {
+
+        new Thread(() -> {
+
+            MediaExtractor extractor = null;
+            MediaCodec codec = null;
+
+            ArrayList<Float> peaks = new ArrayList<>();
+
+            try {
+
+                extractor = new MediaExtractor();
+                extractor.setDataSource(this, uri, null);
+
+                int audioTrack = -1;
+                MediaFormat format = null;
+
+                for (int i = 0; i < extractor.getTrackCount(); i++) {
+
+                    MediaFormat f = extractor.getTrackFormat(i);
+
+                    String mime = f.getString(
+                        MediaFormat.KEY_MIME
+                    );
+
+                    if (mime != null && mime.startsWith("audio/")) {
+                        audioTrack = i;
+                        format = f;
+                        break;
+                    }
+                }
+
+                if (audioTrack < 0 || format == null)
+                    throw new Exception("Nincs audio track");
+
+                extractor.selectTrack(audioTrack);
+
+                String mime = format.getString(
+                    MediaFormat.KEY_MIME
+                );
+
+                codec = MediaCodec.createDecoderByType(mime);
+                codec.configure(format, null, null, 0);
+                codec.start();
+
+                MediaCodec.BufferInfo info =
+                    new MediaCodec.BufferInfo();
+
+                boolean inputDone = false;
+                boolean outputDone = false;
+
+                float peak = 0;
+                int sampleCount = 0;
+
+                while (!outputDone) {
+
+                    if (!inputDone) {
+
+                        int inputIndex =
+                            codec.dequeueInputBuffer(10000);
+
+                        if (inputIndex >= 0) {
+
+                            ByteBuffer input =
+                                codec.getInputBuffer(inputIndex);
+
+                            if (input != null) {
+
+                                input.clear();
+
+                                int size = extractor.readSampleData(
+                                    input, 0
+                                );
+
+                                if (size < 0) {
+
+                                    codec.queueInputBuffer(
+                                        inputIndex,
+                                        0,
+                                        0,
+                                        0,
+                                        MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                    );
+
+                                    inputDone = true;
+
+                                } else {
+
+                                    long time =
+                                        extractor.getSampleTime();
+
+                                    codec.queueInputBuffer(
+                                        inputIndex,
+                                        0,
+                                        size,
+                                        time,
+                                        0
+                                    );
+
+                                    extractor.advance();
+                                }
+                            }
+                        }
+                    }
+
+                    int outputIndex =
+                        codec.dequeueOutputBuffer(info, 10000);
+
+                    if (outputIndex >= 0) {
+
+                        ByteBuffer output =
+                            codec.getOutputBuffer(outputIndex);
+
+                        if (output != null && info.size > 0) {
+
+                            ByteBuffer data = output.duplicate();
+
+                            data.position(info.offset);
+                            data.limit(info.offset + info.size);
+                            data.order(ByteOrder.nativeOrder());
+
+                            while (data.remaining() >= 2) {
+
+                                short sample = data.getShort();
+
+                                float amplitude =
+                                    Math.abs(sample / 32768f);
+
+                                if (amplitude > peak)
+                                    peak = amplitude;
+
+                                sampleCount++;
+
+                                if (sampleCount >= 1024) {
+
+                                    peaks.add(peak);
+
+                                    peak = 0;
+                                    sampleCount = 0;
+                                }
+                            }
+                        }
+
+                        boolean eos =
+                            (info.flags &
+                            MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+
+                        codec.releaseOutputBuffer(outputIndex, false);
+
+                        if (eos)
+                            outputDone = true;
+                    }
+                }
+
+                if (sampleCount > 0)
+                    peaks.add(peak);
+
+                // Legfeljebb 1000 hullámforma-pont
+
+                int count = Math.min(1000, peaks.size());
+
+                float[] result = new float[count];
+
+                for (int i = 0; i < count; i++) {
+
+                    int source = (int)(
+                        i * peaks.size() / (float)count
+                    );
+
+                    result[i] = peaks.get(source);
+                }
+
+                runOnUiThread(() -> {
+
+                    if (first) {
+                        waveformA.setPeaks(result);
+                    } else {
+                        waveformB.setPeaks(result);
+                    }
+                });
+
+            } catch (Exception e) {
+
+                runOnUiThread(() ->
+                    Toast.makeText(this,
+                        "Waveform dekódolási hiba",
+                        Toast.LENGTH_SHORT).show()
+                );
+
+            } finally {
+
+                try {
+                    if (codec != null) {
+                        codec.stop();
+                        codec.release();
+                    }
+                } catch (Exception ignored) {}
+
+                try {
+                    if (extractor != null)
+                        extractor.release();
+                } catch (Exception ignored) {}
+            }
+
+        }).start();
+    }
+
+    // FOLYAMATOS WAVEFORM POZÍCIÓ
+
+    void startDisplayUpdates() {
+
+        updateRunnable = new Runnable() {
+
+            @Override
+            public void run() {
+
+                updateWavePosition(true);
+                updateWavePosition(false);
+
+                checkLoops();
+
+                handler.postDelayed(this, 80);
+            }
+        };
+
+        handler.post(updateRunnable);
+    }
+
+    void updateWavePosition(boolean first) {
+
+        try {
+
+            MediaPlayer mp = first ? playerA : playerB;
+            WaveformView wave = first ? waveformA : waveformB;
+
+            if (mp != null && wave != null) {
+
+                int duration = mp.getDuration();
+
+                if (duration > 0) {
+
+                    float progress =
+                        mp.getCurrentPosition() / (float)duration;
+
+                    wave.setProgress(progress);
+                }
+            }
+
+        } catch (Exception ignored) {}
+    }
+
+    // HOT CUE
+
+    void handleCue(boolean first, int index) {
+
+        try {
+
+            MediaPlayer mp = first ? playerA : playerB;
+
+            if (mp == null) {
+                Toast.makeText(this,
+                    "Előbb tölts be zenét!",
+                    Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            int[] cues = first ? cueA : cueB;
+
+            if (cues[index] < 0) {
+
+                cues[index] = mp.getCurrentPosition();
+
+                Toast.makeText(this,
+                    "HOT CUE " + (index + 1) + " MENTVE",
+                    Toast.LENGTH_SHORT).show();
+
+            } else {
+
+                mp.seekTo(cues[index]);
+            }
+
+        } catch (Exception ignored) {}
+    }
+
+    // LOOP
+
+    boolean isLooping(boolean first) {
+        return first ? loopA : loopB;
+    }
+
+    void toggleLoop(boolean first) {
+
+        try {
+
+            MediaPlayer mp = first ? playerA : playerB;
+
+            if (mp == null) return;
+
+            if (first) {
+
+                if (!loopA) {
+                    loopStartA = mp.getCurrentPosition();
+                    loopLengthA = (int)(240000f / bpmA);
+                    loopA = true;
+                } else {
+                    loopA = false;
+                }
+
+            } else {
+
+                if (!loopB) {
+                    loopStartB = mp.getCurrentPosition();
+                    loopLengthB = (int)(240000f / bpmB);
+                    loopB = true;
+                } else {
+                    loopB = false;
+                }
+            }
+
+        } catch (Exception ignored) {}
+    }
+
+    void checkLoops() {
+
+        try {
+
+            if (loopA && playerA != null) {
+
+                if (playerA.getCurrentPosition() >=
+                    loopStartA + loopLengthA) {
+
+                    playerA.seekTo(loopStartA);
+                }
+            }
+
+            if (loopB && playerB != null) {
+
+                if (playerB.getCurrentPosition() >=
+                    loopStartB + loopLengthB) {
+
+                    playerB.seekTo(loopStartB);
+                }
+            }
+
+        } catch (Exception ignored) {}
+    }
+
+    // BPM SYNC
 
     void syncAToB() {
         synchronizeDecks(true);
@@ -428,16 +1078,9 @@ public class MainActivity extends Activity {
             int masterBpm = masterA ? bpmA : bpmB;
             int slaveBpm = masterA ? bpmB : bpmA;
 
-            // 1. BPM ARÁNY KISZÁMÍTÁSA
+            float speed = masterBpm / (float)slaveBpm;
 
-            float speed = masterBpm / (float) slaveBpm;
-
-            speed = Math.max(
-                0.5f,
-                Math.min(2.0f, speed)
-            );
-
-            // 2. ÜTEMFÁZIS KISZÁMÍTÁSA
+            speed = Math.max(0.5f, Math.min(2f, speed));
 
             int masterPosition = master.getCurrentPosition();
             int slavePosition = slave.getCurrentPosition();
@@ -451,45 +1094,31 @@ public class MainActivity extends Activity {
             float slavePhase =
                 (slavePosition % slaveBeatMs) / slaveBeatMs;
 
-            // A két ütemfázis közötti különbség
-
             float phaseDifference =
                 masterPhase - slavePhase;
 
-            // A legrövidebb irányú igazítás
+            if (phaseDifference > 0.5f)
+                phaseDifference -= 1f;
 
-            if (phaseDifference > 0.5f) {
-                phaseDifference -= 1.0f;
-            }
+            if (phaseDifference < -0.5f)
+                phaseDifference += 1f;
 
-            if (phaseDifference < -0.5f) {
-                phaseDifference += 1.0f;
-            }
-
-            int phaseCorrection = Math.round(
+            int correction = Math.round(
                 phaseDifference * slaveBeatMs
             );
 
-            int newPosition =
-                slavePosition + phaseCorrection;
-
-            int duration = slave.getDuration();
+            int newPosition = slavePosition + correction;
 
             newPosition = Math.max(
                 0,
-                Math.min(newPosition, duration)
+                Math.min(newPosition, slave.getDuration())
             );
-
-            // 3. SLAVE DECK ÜTEMFÁZIS BEÁLLÍTÁSA
 
             slave.seekTo(newPosition);
 
-            // 4. LEJÁTSZÁSI SEBESSÉG BEÁLLÍTÁSA
-
             PlaybackParams params = new PlaybackParams();
-
             params.setSpeed(speed);
-            params.setPitch(1.0f);
+            params.setPitch(1f);
 
             slave.setPlaybackParams(params);
 
@@ -498,16 +1127,11 @@ public class MainActivity extends Activity {
             masterIsA = masterA;
 
             masterStatus.setText(
-                (masterA ? "MASTER A → SLAVE B" :
-                           "MASTER B → SLAVE A")
+                (masterA ? "MASTER A → B" : "MASTER B → A")
                 + "\n"
-                + String.format(Locale.US, "%.3f", speed)
-                + "x | BEAT PHASE LOCK"
+                + String.format(Locale.US, "%.2f", speed)
+                + "x"
             );
-
-            Toast.makeText(this,
-                "BPM + ÜTEMFÁZIS SZINKRON KÉSZ!",
-                Toast.LENGTH_SHORT).show();
 
         } catch (Exception e) {
 
@@ -519,8 +1143,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    // SYNC VISSZAÁLLÍTÁS
-
     void resetSync() {
 
         try {
@@ -528,34 +1150,31 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 23) {
 
                 if (playerA != null) {
-                    PlaybackParams a = new PlaybackParams();
-                    a.setSpeed(1.0f);
-                    a.setPitch(1.0f);
-                    playerA.setPlaybackParams(a);
+                    PlaybackParams p = new PlaybackParams();
+                    p.setSpeed(1f);
+                    p.setPitch(1f);
+                    playerA.setPlaybackParams(p);
                 }
 
                 if (playerB != null) {
-                    PlaybackParams b = new PlaybackParams();
-                    b.setSpeed(1.0f);
-                    b.setPitch(1.0f);
-                    playerB.setPlaybackParams(b);
+                    PlaybackParams p = new PlaybackParams();
+                    p.setSpeed(1f);
+                    p.setPitch(1f);
+                    playerB.setPlaybackParams(p);
                 }
             }
 
-            syncSpeed = 1.0f;
+            syncSpeed = 1f;
             syncActive = false;
 
             masterStatus.setText("SYNC OFF");
 
-            Toast.makeText(this,
-                "SYNC kikapcsolva.",
-                Toast.LENGTH_SHORT).show();
-
         } catch (Exception e) {
-
             masterStatus.setText("RESET ERROR");
         }
     }
+
+    // HANGERŐ
 
     SeekBar.OnSeekBarChangeListener volumeListener() {
 
@@ -564,245 +1183,13 @@ public class MainActivity extends Activity {
             public void onProgressChanged(
                 SeekBar s, int p, boolean user) {
 
-                if (crossfader != null) {
+                if (crossfader != null)
                     updateMixer(crossfader.getProgress());
-                }
             }
 
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
         };
-    }
-
-    LinearLayout createEQ(
-        String name, int color, boolean first) {
-
-        LinearLayout panel = vertical();
-
-        panel.setPadding(5, 3, 5, 3);
-        panel.setBackground(background(
-            Color.rgb(12, 12, 15), color));
-
-        String[] labels = {
-            "BASS", "MID", "TREBLE"
-        };
-
-        for (int i = 0; i < 3; i++) {
-
-            LinearLayout row = horizontal();
-
-            TextView label = text(labels[i], 10, color);
-
-            row.addView(
-                label,
-                new LinearLayout.LayoutParams(65, -2)
-            );
-
-            SeekBar seek = new SeekBar(this);
-            seek.setMax(100);
-            seek.setProgress(50);
-            seek.setProgressTintList(
-                ColorStateList.valueOf(color));
-
-            row.addView(
-                seek,
-                new LinearLayout.LayoutParams(0, -2, 1)
-            );
-
-            panel.addView(row);
-
-            if (first) eqA[i] = seek;
-            else eqB[i] = seek;
-
-            seek.setOnSeekBarChangeListener(
-                new SeekBar.OnSeekBarChangeListener() {
-
-                    public void onProgressChanged(
-                        SeekBar s, int p, boolean user) {
-                        applyEQ(first);
-                    }
-
-                    public void onStartTrackingTouch(SeekBar s) {}
-                    public void onStopTrackingTouch(SeekBar s) {}
-                });
-        }
-
-        return panel;
-    }
-
-    void chooseMusic(boolean first) {
-
-        Intent intent = new Intent(
-            Intent.ACTION_OPEN_DOCUMENT);
-
-        intent.setType("audio/*");
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-
-        startActivityForResult(
-            intent, first ? 101 : 102);
-    }
-
-    @Override
-    protected void onActivityResult(
-        int requestCode, int resultCode, Intent data) {
-
-        super.onActivityResult(
-            requestCode, resultCode, data);
-
-        if (resultCode != RESULT_OK || data == null) return;
-
-        Uri uri = data.getData();
-        if (uri == null) return;
-
-        boolean first = requestCode == 101;
-        if (!first && requestCode != 102) return;
-
-        try {
-
-            releaseDeck(first);
-
-            MediaPlayer mp = new MediaPlayer();
-            mp.setDataSource(this, uri);
-
-            TextView status = first ? statusA : statusB;
-            status.setText("LOADING...");
-
-            mp.setOnPreparedListener(p -> {
-
-                if (first) playerA = p;
-                else playerB = p;
-
-                try {
-
-                    Equalizer eq = new Equalizer(
-                        0, p.getAudioSessionId());
-
-                    eq.setEnabled(true);
-
-                    if (first) equalizerA = eq;
-                    else equalizerB = eq;
-
-                    applyEQ(first);
-
-                } catch (Exception e) {
-
-                    Toast.makeText(this,
-                        "Az EQ nem támogatott ezen a készüléken",
-                        Toast.LENGTH_LONG).show();
-                }
-
-                p.start();
-
-                status.setText(first
-                    ? "DECK A - PLAYING"
-                    : "DECK B - PLAYING");
-
-                updateMixer(crossfader.getProgress());
-
-                masterStatus.setText("MUSIC PLAYING");
-            });
-
-            mp.setOnCompletionListener(p -> {
-                status.setText("PLAYBACK FINISHED");
-            });
-
-            mp.setOnErrorListener((p, what, extra) -> {
-                status.setText("PLAYBACK ERROR");
-                return true;
-            });
-
-            if (first) playerA = mp;
-            else playerB = mp;
-
-            mp.prepareAsync();
-
-        } catch (Exception e) {
-
-            Toast.makeText(this,
-                "Nem sikerült betölteni a zenét",
-                Toast.LENGTH_LONG).show();
-        }
-    }
-
-    void applyEQ(boolean first) {
-
-        Equalizer eq = first ? equalizerA : equalizerB;
-        SeekBar[] controls = first ? eqA : eqB;
-
-        if (eq == null) return;
-
-        try {
-
-            short bands = eq.getNumberOfBands();
-            short[] range = eq.getBandLevelRange();
-
-            int min = range[0];
-            int max = range[1];
-
-            for (short i = 0; i < bands; i++) {
-
-                int frequency = eq.getCenterFreq(i);
-                int type;
-
-                if (frequency <= 250000) {
-                    type = 0;
-                } else if (frequency <= 4000000) {
-                    type = 1;
-                } else {
-                    type = 2;
-                }
-
-                int progress = controls[type].getProgress();
-
-                int level = (int)(
-                    min + (max - min) * progress / 100f);
-
-                eq.setBandLevel(i, (short) level);
-            }
-
-        } catch (Exception e) {
-
-            Toast.makeText(this,
-                "EQ beállítási hiba",
-                Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    void togglePlayer(boolean first) {
-
-        MediaPlayer mp = first ? playerA : playerB;
-
-        if (mp == null) {
-
-            Toast.makeText(this,
-                "Először tölts be egy zenét!",
-                Toast.LENGTH_SHORT).show();
-
-            return;
-        }
-
-        try {
-
-            if (mp.isPlaying()) {
-                mp.pause();
-            } else {
-                mp.start();
-            }
-
-            TextView status = first ? statusA : statusB;
-
-            status.setText(mp.isPlaying()
-                ? "PLAYING"
-                : "PAUSED");
-
-            updateMixer(crossfader.getProgress());
-
-        } catch (Exception e) {
-
-            Toast.makeText(this,
-                "Lejátszási hiba",
-                Toast.LENGTH_SHORT).show();
-        }
     }
 
     void updateMixer(int progress) {
@@ -826,6 +1213,85 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    // EQUALIZER
+
+    void applyEQ(boolean first) {
+
+        Equalizer eq = first ? equalizerA : equalizerB;
+        SeekBar[] controls = first ? eqA : eqB;
+
+        if (eq == null) return;
+
+        try {
+
+            short bands = eq.getNumberOfBands();
+            short[] range = eq.getBandLevelRange();
+
+            int min = range[0];
+            int max = range[1];
+
+            for (short i = 0; i < bands; i++) {
+
+                int frequency = eq.getCenterFreq(i);
+                int type;
+
+                if (frequency <= 250000)
+                    type = 0;
+                else if (frequency <= 4000000)
+                    type = 1;
+                else
+                    type = 2;
+
+                int progress = controls[type].getProgress();
+
+                int level = (int)(
+                    min + (max - min) * progress / 100f
+                );
+
+                eq.setBandLevel(i, (short)level);
+            }
+
+        } catch (Exception ignored) {}
+    }
+
+    // LEJÁTSZÁS
+
+    void togglePlayer(boolean first) {
+
+        MediaPlayer mp = first ? playerA : playerB;
+
+        if (mp == null) {
+            Toast.makeText(this,
+                "Először tölts be zenét!",
+                Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        try {
+
+            if (mp.isPlaying())
+                mp.pause();
+            else
+                mp.start();
+
+            TextView status = first ? statusA : statusB;
+
+            status.setText(mp.isPlaying()
+                ? "PLAYING"
+                : "PAUSED");
+
+            updateMixer(crossfader.getProgress());
+
+        } catch (Exception e) {
+
+            Toast.makeText(this,
+                "Lejátszási hiba",
+                Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // DECK FELSZABADÍTÁS
+
     void releaseDeck(boolean first) {
 
         try {
@@ -842,6 +1308,12 @@ public class MainActivity extends Activity {
                     playerA = null;
                 }
 
+                cueA[0] = cueA[1] = cueA[2] = -1;
+                loopA = false;
+
+                if (waveformA != null)
+                    waveformA.setPeaks(new float[0]);
+
             } else {
 
                 if (equalizerB != null) {
@@ -853,15 +1325,136 @@ public class MainActivity extends Activity {
                     playerB.release();
                     playerB = null;
                 }
+
+                cueB[0] = cueB[1] = cueB[2] = -1;
+                loopB = false;
+
+                if (waveformB != null)
+                    waveformB.setPeaks(new float[0]);
             }
 
             syncActive = false;
-            syncSpeed = 1.0f;
+
+            if (Build.VERSION.SDK_INT >= 23) {
+
+                if (playerA != null) {
+                    PlaybackParams p = new PlaybackParams();
+                    p.setSpeed(1f);
+                    playerA.setPlaybackParams(p);
+                }
+
+                if (playerB != null) {
+                    PlaybackParams p = new PlaybackParams();
+                    p.setSpeed(1f);
+                    playerB.setPlaybackParams(p);
+                }
+            }
+
+            syncSpeed = 1f;
 
         } catch (Exception ignored) {}
     }
 
-    // FORGATHATO JOG WHEEL
+    // WAVEFORM RAJZOLÓ
+
+    class WaveformView extends View {
+
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        int color;
+        float[] peaks = new float[0];
+        float progress = 0;
+
+        WaveformView(Activity context, int color) {
+            super(context);
+            this.color = color;
+            setBackgroundColor(Color.rgb(8, 11, 17));
+        }
+
+        void setPeaks(float[] data) {
+            peaks = data;
+            invalidate();
+        }
+
+        void setProgress(float value) {
+            progress = Math.max(0, Math.min(1, value));
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+
+            super.onDraw(canvas);
+
+            float w = getWidth();
+            float h = getHeight();
+            float center = h / 2f;
+
+            paint.setColor(Color.rgb(38, 44, 54));
+            paint.setStrokeWidth(1);
+
+            for (int i = 0; i < 8; i++) {
+                float x = i * w / 8f;
+                canvas.drawLine(x, 0, x, h, paint);
+            }
+
+            paint.setColor(Color.rgb(65, 72, 83));
+            canvas.drawLine(0, center, w, center, paint);
+
+            if (peaks.length > 0) {
+
+                int count = peaks.length;
+
+                float window = Math.max(1, w / 2f);
+
+                float start = progress * count;
+
+                for (int x = 0; x < (int)w; x += 2) {
+
+                    float relative =
+                        (x - w / 2f) / window;
+
+                    int index = (int)(
+                        start + relative * count / 2f
+                    );
+
+                    if (index < 0 || index >= count)
+                        continue;
+
+                    float amplitude = peaks[index];
+
+                    float barHeight = Math.max(
+                        2,
+                        amplitude * (h * 0.85f)
+                    );
+
+                    paint.setColor(color);
+                    paint.setStrokeWidth(1.7f);
+
+                    canvas.drawLine(
+                        x,
+                        center - barHeight / 2f,
+                        x,
+                        center + barHeight / 2f,
+                        paint
+                    );
+                }
+            }
+
+            // KÖZÉPSŐ LEJÁTSZÁSI JELÖLŐ
+
+            paint.setColor(WHITE);
+            paint.setStrokeWidth(2);
+
+            canvas.drawLine(
+                w / 2f, 0,
+                w / 2f, h,
+                paint
+            );
+        }
+    }
+
+    // JOG WHEEL
 
     class JogWheelView extends View {
 
@@ -890,6 +1483,7 @@ public class MainActivity extends Activity {
         }
 
         float getAngle(float x, float y) {
+
             float cx = getWidth() / 2f;
             float cy = getHeight() / 2f;
 
@@ -899,8 +1493,10 @@ public class MainActivity extends Activity {
         }
 
         float normalizeAngle(float angle) {
+
             while (angle > 180) angle -= 360;
             while (angle < -180) angle += 360;
+
             return angle;
         }
 
@@ -908,7 +1504,8 @@ public class MainActivity extends Activity {
         public boolean onTouchEvent(MotionEvent event) {
 
             float angle = getAngle(
-                event.getX(), event.getY());
+                event.getX(), event.getY()
+            );
 
             switch (event.getAction()) {
 
@@ -918,10 +1515,8 @@ public class MainActivity extends Activity {
                     lastAngle = angle;
                     totalDelta = 0;
 
-                    if (listener != null) {
-                        startPosition =
-                            listener.getCurrentPosition();
-                    }
+                    if (listener != null)
+                        startPosition = listener.getCurrentPosition();
 
                     invalidate();
                     return true;
@@ -931,14 +1526,12 @@ public class MainActivity extends Activity {
                     if (dragging) {
 
                         float delta = normalizeAngle(
-                            angle - lastAngle);
+                            angle - lastAngle
+                        );
 
                         lastAngle = angle;
-
                         totalDelta += delta;
                         rotation += delta;
-
-                        // 360 fok = 10 masodperc
 
                         int offset = (int)(
                             totalDelta * 10000f / 360f
@@ -946,13 +1539,12 @@ public class MainActivity extends Activity {
 
                         if (listener != null) {
 
-                            int duration =
-                                listener.getDuration();
+                            int duration = listener.getDuration();
 
-                            int position =
-                                startPosition + offset;
+                            int position = startPosition + offset;
 
                             if (duration > 0) {
+
                                 position = Math.max(
                                     0,
                                     Math.min(position, duration)
@@ -990,33 +1582,34 @@ public class MainActivity extends Activity {
 
             super.onDraw(canvas);
 
-            float w = getWidth();
-            float h = getHeight();
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
 
-            float cx = w / 2f;
-            float cy = h / 2f;
-
-            float radius = Math.min(w, h) / 2f - 5;
+            float radius = Math.min(
+                getWidth(), getHeight()
+            ) / 2f - 4;
 
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Color.rgb(4, 4, 7));
+            paint.setColor(Color.rgb(5, 8, 13));
 
             canvas.drawCircle(cx, cy, radius, paint);
 
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(4);
+            paint.setStrokeWidth(3);
             paint.setColor(color);
 
-            canvas.drawCircle(cx, cy, radius - 2, paint);
+            canvas.drawCircle(
+                cx, cy, radius - 2, paint
+            );
 
+            paint.setColor(Color.rgb(85, 95, 110));
             paint.setStrokeWidth(2);
-            paint.setColor(Color.rgb(90, 90, 100));
 
             canvas.drawCircle(
-                cx, cy, radius * 0.82f, paint);
+                cx, cy, radius * 0.82f, paint
+            );
 
             canvas.save();
-
             canvas.rotate(rotation, cx, cy);
 
             for (int i = 0; i < 24; i++) {
@@ -1041,10 +1634,12 @@ public class MainActivity extends Activity {
                     (float)Math.sin(angle) * outer;
 
                 paint.setColor(
-                    i % 3 == 0 ? color : GREY);
+                    i % 3 == 0 ? color : GREY
+                );
 
                 paint.setStrokeWidth(
-                    i % 3 == 0 ? 3 : 1);
+                    i % 3 == 0 ? 3 : 1
+                );
 
                 canvas.drawLine(x1, y1, x2, y2, paint);
             }
@@ -1052,37 +1647,43 @@ public class MainActivity extends Activity {
             canvas.restore();
 
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Color.rgb(28, 28, 33));
+            paint.setColor(Color.rgb(25, 31, 41));
 
             canvas.drawCircle(
-                cx, cy, radius * 0.55f, paint);
+                cx, cy, radius * 0.55f, paint
+            );
 
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(3);
+            paint.setStrokeWidth(2);
             paint.setColor(color);
 
             canvas.drawCircle(
-                cx, cy, radius * 0.55f, paint);
+                cx, cy, radius * 0.55f, paint
+            );
 
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(WHITE);
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setTypeface(Typeface.DEFAULT_BOLD);
-            paint.setTextSize(12);
+            paint.setTextSize(11);
 
             canvas.drawText(
-                "JOG", cx, cy - 3, paint);
+                "BEST", cx, cy - 3, paint
+            );
 
             paint.setTextSize(8);
 
             canvas.drawText(
-                dragging ? "SEARCHING" : "TOUCH",
-                cx, cy + 12, paint);
+                dragging ? "SEARCH" : "JOG",
+                cx, cy + 10, paint
+            );
         }
     }
 
     @Override
     protected void onDestroy() {
+
+        handler.removeCallbacksAndMessages(null);
 
         releaseDeck(true);
         releaseDeck(false);
