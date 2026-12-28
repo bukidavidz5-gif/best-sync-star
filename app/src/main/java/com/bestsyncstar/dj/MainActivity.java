@@ -3,10 +3,12 @@ package com.bestsyncstar.dj;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.Build;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.media.audiofx.Equalizer;
 import android.graphics.Color;
 import android.graphics.Canvas;
@@ -24,12 +26,19 @@ public class MainActivity extends Activity {
     Equalizer equalizerA, equalizerB;
 
     TextView statusA, statusB, masterStatus;
+    TextView bpmTextA, bpmTextB;
 
     SeekBar crossfader;
     SeekBar volumeA, volumeB;
+    SeekBar bpmSeekA, bpmSeekB;
 
     SeekBar[] eqA = new SeekBar[3];
     SeekBar[] eqB = new SeekBar[3];
+
+    int bpmA = 120;
+    int bpmB = 120;
+
+    float syncSpeed = 1.0f;
 
     final int RED = Color.rgb(255, 25, 45);
     final int WHITE = Color.WHITE;
@@ -102,19 +111,16 @@ public class MainActivity extends Activity {
         root.setPadding(7, 7, 7, 7);
         root.setBackgroundColor(BLACK);
 
-        // DECK A - BAL OLDAL
         root.addView(
             createDeck("DECK A", RED, true),
             new LinearLayout.LayoutParams(0, -1, 1.15f)
         );
 
-        // MASTER MIXER - KÖZÉP
         root.addView(
             createMixer(),
             new LinearLayout.LayoutParams(0, -1, 0.85f)
         );
 
-        // DECK B - JOBB OLDAL
         root.addView(
             createDeck("DECK B", WHITE, false),
             new LinearLayout.LayoutParams(0, -1, 1.15f)
@@ -144,7 +150,7 @@ public class MainActivity extends Activity {
 
         panel.addView(
             waveform,
-            new LinearLayout.LayoutParams(-1, 65)
+            new LinearLayout.LayoutParams(-1, 55)
         );
 
         TextView status = text(
@@ -162,18 +168,63 @@ public class MainActivity extends Activity {
 
         controls.addView(
             load,
-            new LinearLayout.LayoutParams(0, 48, 1)
+            new LinearLayout.LayoutParams(0, 43, 1)
         );
 
         controls.addView(
             play,
-            new LinearLayout.LayoutParams(0, 48, 1)
+            new LinearLayout.LayoutParams(0, 43, 1)
         );
 
         panel.addView(controls);
 
         load.setOnClickListener(v -> chooseMusic(first));
         play.setOnClickListener(v -> togglePlayer(first));
+
+        // BPM VEZÉRLÉS
+        panel.addView(text("MANUAL BPM", 12, color));
+
+        TextView bpmText = text(
+            first ? "120 BPM" : "120 BPM",
+            18, color
+        );
+
+        if (first) bpmTextA = bpmText;
+        else bpmTextB = bpmText;
+
+        panel.addView(bpmText);
+
+        SeekBar bpmSeek = new SeekBar(this);
+        bpmSeek.setMax(120);
+        bpmSeek.setProgress(60);
+        bpmSeek.setProgressTintList(
+            ColorStateList.valueOf(color));
+
+        panel.addView(bpmSeek);
+
+        if (first) bpmSeekA = bpmSeek;
+        else bpmSeekB = bpmSeek;
+
+        bpmSeek.setOnSeekBarChangeListener(
+            new SeekBar.OnSeekBarChangeListener() {
+
+                public void onProgressChanged(
+                    SeekBar s, int p, boolean user) {
+
+                    int value = 60 + p;
+
+                    if (first) {
+                        bpmA = value;
+                        bpmTextA.setText(value + " BPM");
+                    } else {
+                        bpmB = value;
+                        bpmTextB.setText(value + " BPM");
+                    }
+                }
+
+                public void onStartTrackingTouch(SeekBar s) {}
+                public void onStopTrackingTouch(SeekBar s) {}
+            });
 
         panel.addView(text(
             "CHANNEL EQUALIZER", 13, color));
@@ -192,11 +243,8 @@ public class MainActivity extends Activity {
         mixer.setBackground(background(
             Color.rgb(15, 15, 19), RED));
 
-        mixer.addView(text(
-            "MASTER", 19, RED));
-
-        mixer.addView(text(
-            "MIXER", 19, WHITE));
+        mixer.addView(text("MASTER", 19, RED));
+        mixer.addView(text("MIXER", 19, WHITE));
 
         View line = new View(this);
         line.setBackgroundColor(RED);
@@ -206,11 +254,8 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(-1, 2)
         );
 
-        mixer.addView(text(
-            "CROSSFADER", 12, WHITE));
-
-        mixer.addView(text(
-            "A  ◀     ▶  B", 12, GREY));
+        mixer.addView(text("CROSSFADER", 12, WHITE));
+        mixer.addView(text("A  ◀     ▶  B", 12, GREY));
 
         crossfader = new SeekBar(this);
         crossfader.setMax(100);
@@ -243,8 +288,7 @@ public class MainActivity extends Activity {
         mixer.addView(text(
             "CHANNEL VOLUME", 12, WHITE));
 
-        mixer.addView(text(
-            "DECK A", 11, RED));
+        mixer.addView(text("DECK A", 11, RED));
 
         volumeA = new SeekBar(this);
         volumeA.setMax(100);
@@ -254,8 +298,7 @@ public class MainActivity extends Activity {
 
         mixer.addView(volumeA);
 
-        mixer.addView(text(
-            "DECK B", 11, WHITE));
+        mixer.addView(text("DECK B", 11, WHITE));
 
         volumeB = new SeekBar(this);
         volumeB.setMax(100);
@@ -276,15 +319,111 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(-1, 2)
         );
 
-        masterStatus = text(
-            "MASTER READY", 12, WHITE);
+        // SYNC GOMBOK
+        mixer.addView(text(
+            "TEMPO SYNC", 13, RED));
 
+        Button syncButton = button("SYNC B → A", RED);
+        mixer.addView(
+            syncButton,
+            new LinearLayout.LayoutParams(-1, 45)
+        );
+
+        syncButton.setOnClickListener(v -> syncBToA());
+
+        Button resetButton = button("RESET SYNC", WHITE);
+        mixer.addView(
+            resetButton,
+            new LinearLayout.LayoutParams(-1, 40)
+        );
+
+        resetButton.setOnClickListener(v -> resetSync());
+
+        masterStatus = text("MASTER READY", 12, WHITE);
         mixer.addView(masterStatus);
 
         mixer.addView(text(
             "BEST SYNC STAR", 11, RED));
 
         return mixer;
+    }
+
+    void syncBToA() {
+
+        if (playerB == null) {
+            Toast.makeText(this,
+                "Először tölts be zenét a Deck B-be!",
+                Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT < 23) {
+            Toast.makeText(this,
+                "A SYNC nem támogatott ezen az Android-verzión.",
+                Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        try {
+
+            float speed = bpmA / (float) bpmB;
+
+            // A MediaPlayer biztonságos sebességtartománya
+            speed = Math.max(0.5f, Math.min(2.0f, speed));
+
+            PlaybackParams params =
+                playerB.getPlaybackParams();
+
+            params.setSpeed(speed);
+            playerB.setPlaybackParams(params);
+
+            syncSpeed = speed;
+
+            masterStatus.setText(
+                "SYNC ACTIVE: " +
+                String.format(java.util.Locale.US, "%.2f", speed) +
+                "x"
+            );
+
+            Toast.makeText(this,
+                "Deck B tempója összehangolva!",
+                Toast.LENGTH_SHORT).show();
+
+        } catch (Exception e) {
+
+            Toast.makeText(this,
+                "SYNC hiba történt.",
+                Toast.LENGTH_LONG).show();
+        }
+    }
+
+    void resetSync() {
+
+        try {
+
+            if (playerB != null &&
+                Build.VERSION.SDK_INT >= 23) {
+
+                PlaybackParams params =
+                    playerB.getPlaybackParams();
+
+                params.setSpeed(1.0f);
+                playerB.setPlaybackParams(params);
+            }
+
+            syncSpeed = 1.0f;
+            masterStatus.setText("SYNC RESET");
+
+            Toast.makeText(this,
+                "Normál sebesség visszaállítva.",
+                Toast.LENGTH_SHORT).show();
+
+        } catch (Exception e) {
+
+            Toast.makeText(this,
+                "Nem sikerült visszaállítani.",
+                Toast.LENGTH_SHORT).show();
+        }
     }
 
     SeekBar.OnSeekBarChangeListener volumeListener() {
@@ -318,8 +457,6 @@ public class MainActivity extends Activity {
         };
 
         for (int i = 0; i < 3; i++) {
-
-            final int band = i;
 
             LinearLayout row = horizontal();
 
@@ -395,7 +532,6 @@ public class MainActivity extends Activity {
             releaseDeck(first);
 
             MediaPlayer mp = new MediaPlayer();
-
             mp.setDataSource(this, uri);
 
             TextView status = first ? statusA : statusB;
