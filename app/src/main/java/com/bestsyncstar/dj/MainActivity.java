@@ -21,6 +21,8 @@ import android.view.View;
 import android.widget.*;
 import android.content.res.ColorStateList;
 
+import java.util.Locale;
+
 public class MainActivity extends Activity {
 
     MediaPlayer playerA, playerB;
@@ -41,13 +43,15 @@ public class MainActivity extends Activity {
 
     float syncSpeed = 1.0f;
 
+    boolean syncActive = false;
+    boolean masterIsA = true;
+
     final int RED = Color.rgb(255, 25, 45);
     final int WHITE = Color.WHITE;
     final int BLACK = Color.rgb(8, 8, 10);
     final int PANEL = Color.rgb(22, 22, 25);
     final int GREY = Color.rgb(145, 145, 150);
 
-    // A JOG WHEEL INTERFÉSZ HELYES HELYE
     interface OnJogSeekListener {
         int getCurrentPosition();
         int getDuration();
@@ -178,10 +182,7 @@ public class MainActivity extends Activity {
                 public void onSeek(int position) {
                     try {
                         MediaPlayer mp = first ? playerA : playerB;
-
-                        if (mp != null) {
-                            mp.seekTo(position);
-                        }
+                        if (mp != null) mp.seekTo(position);
                     } catch (Exception ignored) {}
                 }
             }
@@ -354,17 +355,28 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(-1, 2)
         );
 
-        mixer.addView(text("TEMPO SYNC", 13, RED));
+        mixer.addView(text("TWO WAY BPM SYNC", 13, RED));
 
-        Button syncButton = button("SYNC B → A", RED);
+        Button syncA = button("SYNC A → B", RED);
+
         mixer.addView(
-            syncButton,
-            new LinearLayout.LayoutParams(-1, 45)
+            syncA,
+            new LinearLayout.LayoutParams(-1, 43)
         );
 
-        syncButton.setOnClickListener(v -> syncBToA());
+        syncA.setOnClickListener(v -> syncAToB());
+
+        Button syncB = button("SYNC B → A", WHITE);
+
+        mixer.addView(
+            syncB,
+            new LinearLayout.LayoutParams(-1, 43)
+        );
+
+        syncB.setOnClickListener(v -> syncBToA());
 
         Button resetButton = button("RESET SYNC", WHITE);
+
         mixer.addView(
             resetButton,
             new LinearLayout.LayoutParams(-1, 40)
@@ -381,79 +393,167 @@ public class MainActivity extends Activity {
         return mixer;
     }
 
-    void syncBToA() {
+    // BPM ÉS ÜTEMFÁZIS SZINKRON
+    // A MASTER tempójához igazítja a SLAVE decket.
 
-        if (playerB == null) {
+    void syncAToB() {
+        synchronizeDecks(true);
+    }
+
+    void syncBToA() {
+        synchronizeDecks(false);
+    }
+
+    void synchronizeDecks(boolean masterA) {
+
+        if (playerA == null || playerB == null) {
             Toast.makeText(this,
-                "Először tölts be zenét a Deck B-be!",
+                "Mindkét Deckbe tölts be zenét!",
                 Toast.LENGTH_LONG).show();
             return;
         }
 
         if (Build.VERSION.SDK_INT < 23) {
             Toast.makeText(this,
-                "A SYNC nem támogatott ezen az Android-verzión.",
+                "SYNC Android 6.0 vagy újabb rendszeren működik.",
                 Toast.LENGTH_LONG).show();
             return;
         }
 
         try {
 
-            float speed = bpmA / (float) bpmB;
-            speed = Math.max(0.5f, Math.min(2.0f, speed));
+            MediaPlayer master = masterA ? playerA : playerB;
+            MediaPlayer slave = masterA ? playerB : playerA;
 
-            PlaybackParams params =
-                playerB.getPlaybackParams();
+            int masterBpm = masterA ? bpmA : bpmB;
+            int slaveBpm = masterA ? bpmB : bpmA;
+
+            // 1. BPM ARÁNY KISZÁMÍTÁSA
+
+            float speed = masterBpm / (float) slaveBpm;
+
+            speed = Math.max(
+                0.5f,
+                Math.min(2.0f, speed)
+            );
+
+            // 2. ÜTEMFÁZIS KISZÁMÍTÁSA
+
+            int masterPosition = master.getCurrentPosition();
+            int slavePosition = slave.getCurrentPosition();
+
+            float masterBeatMs = 60000f / masterBpm;
+            float slaveBeatMs = 60000f / slaveBpm;
+
+            float masterPhase =
+                (masterPosition % masterBeatMs) / masterBeatMs;
+
+            float slavePhase =
+                (slavePosition % slaveBeatMs) / slaveBeatMs;
+
+            // A két ütemfázis közötti különbség
+
+            float phaseDifference =
+                masterPhase - slavePhase;
+
+            // A legrövidebb irányú igazítás
+
+            if (phaseDifference > 0.5f) {
+                phaseDifference -= 1.0f;
+            }
+
+            if (phaseDifference < -0.5f) {
+                phaseDifference += 1.0f;
+            }
+
+            int phaseCorrection = Math.round(
+                phaseDifference * slaveBeatMs
+            );
+
+            int newPosition =
+                slavePosition + phaseCorrection;
+
+            int duration = slave.getDuration();
+
+            newPosition = Math.max(
+                0,
+                Math.min(newPosition, duration)
+            );
+
+            // 3. SLAVE DECK ÜTEMFÁZIS BEÁLLÍTÁSA
+
+            slave.seekTo(newPosition);
+
+            // 4. LEJÁTSZÁSI SEBESSÉG BEÁLLÍTÁSA
+
+            PlaybackParams params = new PlaybackParams();
 
             params.setSpeed(speed);
-            playerB.setPlaybackParams(params);
+            params.setPitch(1.0f);
+
+            slave.setPlaybackParams(params);
 
             syncSpeed = speed;
+            syncActive = true;
+            masterIsA = masterA;
 
             masterStatus.setText(
-                "SYNC ACTIVE: " +
-                String.format(java.util.Locale.US, "%.2f", speed) +
-                "x"
+                (masterA ? "MASTER A → SLAVE B" :
+                           "MASTER B → SLAVE A")
+                + "\n"
+                + String.format(Locale.US, "%.3f", speed)
+                + "x | BEAT PHASE LOCK"
             );
 
             Toast.makeText(this,
-                "Deck B tempója összehangolva!",
+                "BPM + ÜTEMFÁZIS SZINKRON KÉSZ!",
                 Toast.LENGTH_SHORT).show();
 
         } catch (Exception e) {
 
+            masterStatus.setText("SYNC ERROR");
+
             Toast.makeText(this,
-                "SYNC hiba történt.",
+                "SYNC hiba: " + e.getMessage(),
                 Toast.LENGTH_LONG).show();
         }
     }
+
+    // SYNC VISSZAÁLLÍTÁS
 
     void resetSync() {
 
         try {
 
-            if (playerB != null &&
-                Build.VERSION.SDK_INT >= 23) {
+            if (Build.VERSION.SDK_INT >= 23) {
 
-                PlaybackParams params =
-                    playerB.getPlaybackParams();
+                if (playerA != null) {
+                    PlaybackParams a = new PlaybackParams();
+                    a.setSpeed(1.0f);
+                    a.setPitch(1.0f);
+                    playerA.setPlaybackParams(a);
+                }
 
-                params.setSpeed(1.0f);
-                playerB.setPlaybackParams(params);
+                if (playerB != null) {
+                    PlaybackParams b = new PlaybackParams();
+                    b.setSpeed(1.0f);
+                    b.setPitch(1.0f);
+                    playerB.setPlaybackParams(b);
+                }
             }
 
             syncSpeed = 1.0f;
-            masterStatus.setText("SYNC RESET");
+            syncActive = false;
+
+            masterStatus.setText("SYNC OFF");
 
             Toast.makeText(this,
-                "Normál sebesség visszaállítva.",
+                "SYNC kikapcsolva.",
                 Toast.LENGTH_SHORT).show();
 
         } catch (Exception e) {
 
-            Toast.makeText(this,
-                "Nem sikerült visszaállítani.",
-                Toast.LENGTH_SHORT).show();
+            masterStatus.setText("RESET ERROR");
         }
     }
 
@@ -755,6 +855,9 @@ public class MainActivity extends Activity {
                 }
             }
 
+            syncActive = false;
+            syncSpeed = 1.0f;
+
         } catch (Exception ignored) {}
     }
 
@@ -836,6 +939,7 @@ public class MainActivity extends Activity {
                         rotation += delta;
 
                         // 360 fok = 10 masodperc
+
                         int offset = (int)(
                             totalDelta * 10000f / 360f
                         );
