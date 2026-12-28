@@ -16,6 +16,7 @@ import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.*;
 import android.content.res.ColorStateList;
@@ -144,13 +145,44 @@ public class MainActivity extends Activity {
             "PROFESSIONAL DJ DECK", 9, GREY));
 
         panel.addView(text(
-            "WAVEFORM | 1 - 8 BEATS", 10, WHITE));
+            "JOG WHEEL | TOUCH TO SEARCH", 10, WHITE));
 
-        BeatView waveform = new BeatView(this, color);
+        JogWheelView wheel = new JogWheelView(this, color);
+
+        wheel.setOnJogSeekListener(
+            new JogWheelView.OnJogSeekListener() {
+
+                public int getCurrentPosition() {
+                    try {
+                        MediaPlayer mp = first ? playerA : playerB;
+                        if (mp != null) return mp.getCurrentPosition();
+                    } catch (Exception ignored) {}
+                    return 0;
+                }
+
+                public int getDuration() {
+                    try {
+                        MediaPlayer mp = first ? playerA : playerB;
+                        if (mp != null) return mp.getDuration();
+                    } catch (Exception ignored) {}
+                    return 0;
+                }
+
+                public void onSeek(int position) {
+                    try {
+                        MediaPlayer mp = first ? playerA : playerB;
+
+                        if (mp != null) {
+                            mp.seekTo(position);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+        );
 
         panel.addView(
-            waveform,
-            new LinearLayout.LayoutParams(-1, 55)
+            wheel,
+            new LinearLayout.LayoutParams(-1, 105)
         );
 
         TextView status = text(
@@ -181,13 +213,9 @@ public class MainActivity extends Activity {
         load.setOnClickListener(v -> chooseMusic(first));
         play.setOnClickListener(v -> togglePlayer(first));
 
-        // BPM VEZÉRLÉS
         panel.addView(text("MANUAL BPM", 12, color));
 
-        TextView bpmText = text(
-            first ? "120 BPM" : "120 BPM",
-            18, color
-        );
+        TextView bpmText = text("120 BPM", 18, color);
 
         if (first) bpmTextA = bpmText;
         else bpmTextB = bpmText;
@@ -319,9 +347,7 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(-1, 2)
         );
 
-        // SYNC GOMBOK
-        mixer.addView(text(
-            "TEMPO SYNC", 13, RED));
+        mixer.addView(text("TEMPO SYNC", 13, RED));
 
         Button syncButton = button("SYNC B → A", RED);
         mixer.addView(
@@ -367,8 +393,6 @@ public class MainActivity extends Activity {
         try {
 
             float speed = bpmA / (float) bpmB;
-
-            // A MediaPlayer biztonságos sebességtartománya
             speed = Math.max(0.5f, Math.min(2.0f, speed));
 
             PlaybackParams params =
@@ -460,8 +484,7 @@ public class MainActivity extends Activity {
 
             LinearLayout row = horizontal();
 
-            TextView label = text(
-                labels[i], 10, color);
+            TextView label = text(labels[i], 10, color);
 
             row.addView(
                 label,
@@ -728,14 +751,133 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    class BeatView extends View {
+    // FORGATHATO JOG WHEEL
 
-        Paint paint = new Paint(3);
+    class JogWheelView extends View {
+
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
         int color;
 
-        BeatView(Activity context, int color) {
+        float rotation = 0;
+        float lastAngle = 0;
+        float totalDelta = 0;
+
+        int startPosition = 0;
+
+        boolean dragging = false;
+
+        OnJogSeekListener listener;
+
+        interface OnJogSeekListener {
+            int getCurrentPosition();
+            int getDuration();
+            void onSeek(int position);
+        }
+
+        JogWheelView(Activity context, int color) {
             super(context);
             this.color = color;
+            setFocusable(true);
+        }
+
+        void setOnJogSeekListener(OnJogSeekListener l) {
+            listener = l;
+        }
+
+        float getAngle(float x, float y) {
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+
+            return (float)Math.toDegrees(
+                Math.atan2(y - cy, x - cx)
+            );
+        }
+
+        float normalizeAngle(float angle) {
+            while (angle > 180) angle -= 360;
+            while (angle < -180) angle += 360;
+            return angle;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+
+            float angle = getAngle(
+                event.getX(), event.getY());
+
+            switch (event.getAction()) {
+
+                case MotionEvent.ACTION_DOWN:
+
+                    dragging = true;
+                    lastAngle = angle;
+                    totalDelta = 0;
+
+                    if (listener != null) {
+                        startPosition =
+                            listener.getCurrentPosition();
+                    }
+
+                    invalidate();
+                    return true;
+
+                case MotionEvent.ACTION_MOVE:
+
+                    if (dragging) {
+
+                        float delta = normalizeAngle(
+                            angle - lastAngle);
+
+                        lastAngle = angle;
+
+                        totalDelta += delta;
+                        rotation += delta;
+
+                        // 360 fok = 10 másodperc
+                        int offset = (int)(
+                            totalDelta * 10000f / 360f
+                        );
+
+                        if (listener != null) {
+
+                            int duration =
+                                listener.getDuration();
+
+                            int position =
+                                startPosition + offset;
+
+                            if (duration > 0) {
+                                position = Math.max(
+                                    0,
+                                    Math.min(position, duration)
+                                );
+
+                                listener.onSeek(position);
+                            }
+                        }
+
+                        invalidate();
+                    }
+
+                    return true;
+
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+
+                    dragging = false;
+                    invalidate();
+                    performClick();
+                    return true;
+            }
+
+            return true;
+        }
+
+        @Override
+        public boolean performClick() {
+            super.performClick();
+            return true;
         }
 
         @Override
@@ -746,42 +888,91 @@ public class MainActivity extends Activity {
             float w = getWidth();
             float h = getHeight();
 
-            paint.setColor(Color.rgb(5, 5, 7));
-            canvas.drawRect(0, 0, w, h, paint);
+            float cx = w / 2f;
+            float cy = h / 2f;
 
+            float radius = Math.min(w, h) / 2f - 5;
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(4, 4, 7));
+
+            canvas.drawCircle(cx, cy, radius, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(4);
             paint.setColor(color);
+
+            canvas.drawCircle(cx, cy, radius - 2, paint);
+
             paint.setStrokeWidth(2);
+            paint.setColor(Color.rgb(90, 90, 100));
 
-            for (int i = 0; i < 8; i++) {
+            canvas.drawCircle(
+                cx, cy, radius * 0.82f, paint);
 
-                float x = w * i / 8f;
+            canvas.save();
 
-                canvas.drawLine(x, 0, x, h, paint);
+            canvas.rotate(rotation, cx, cy);
 
-                paint.setTextSize(12);
+            for (int i = 0; i < 24; i++) {
 
-                canvas.drawText(
-                    String.valueOf(i + 1),
-                    x + 5, 14, paint);
+                float angle = (float)(
+                    Math.PI * 2 * i / 24
+                );
 
-                for (int j = 0; j < 5; j++) {
+                float inner = radius * 0.65f;
+                float outer = radius * 0.80f;
 
-                    float center = h / 2f;
+                float x1 = cx +
+                    (float)Math.cos(angle) * inner;
 
-                    float offset = (float)(
-                        Math.abs(Math.sin(
-                            (i * 5 + j) * 2.1)) * 18);
+                float y1 = cy +
+                    (float)Math.sin(angle) * inner;
 
-                    float bx = x + w / 40f * j + 4;
+                float x2 = cx +
+                    (float)Math.cos(angle) * outer;
 
-                    canvas.drawLine(
-                        bx, center - offset,
-                        bx, center + offset, paint);
-                }
+                float y2 = cy +
+                    (float)Math.sin(angle) * outer;
+
+                paint.setColor(
+                    i % 3 == 0 ? color : GREY);
+
+                paint.setStrokeWidth(
+                    i % 3 == 0 ? 3 : 1);
+
+                canvas.drawLine(x1, y1, x2, y2, paint);
             }
 
+            canvas.restore();
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(28, 28, 33));
+
+            canvas.drawCircle(
+                cx, cy, radius * 0.55f, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(3);
-            canvas.drawLine(w, 0, w, h, paint);
+            paint.setColor(color);
+
+            canvas.drawCircle(
+                cx, cy, radius * 0.55f, paint);
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(WHITE);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(12);
+
+            canvas.drawText(
+                "JOG", cx, cy - 3, paint);
+
+            paint.setTextSize(8);
+
+            canvas.drawText(
+                dragging ? "SEARCHING" : "TOUCH",
+                cx, cy + 12, paint);
         }
     }
 
