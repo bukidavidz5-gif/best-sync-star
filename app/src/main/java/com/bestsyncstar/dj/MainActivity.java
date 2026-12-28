@@ -1,8 +1,10 @@
+
 package com.bestsyncstar.dj;
 
 import android.app.Activity;
 import android.os.Bundle;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.media.MediaPlayer;
 import android.media.audiofx.Equalizer;
@@ -28,16 +30,7 @@ public class MainActivity extends Activity {
 
     SeekBar[] eqA = new SeekBar[3];
     SeekBar[] eqB = new SeekBar[3];
-int bpmA = 120;
-int bpmB = 120;
 
-TextView bpmTextA;
-TextView bpmTextB;
-
-SeekBar bpmSeekA;
-SeekBar bpmSeekB;
-
-float syncSpeed = 1.0f;
     final int RED = Color.rgb(255, 25, 45);
     final int WHITE = Color.WHITE;
     final int BLACK = Color.rgb(8, 8, 10);
@@ -47,6 +40,10 @@ float syncSpeed = 1.0f;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        setRequestedOrientation(
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        );
 
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_FULLSCREEN |
@@ -79,7 +76,9 @@ float syncSpeed = 1.0f;
         Button b = new Button(this);
         b.setText(value);
         b.setTextColor(WHITE);
-        b.setTextSize(12);
+        b.setTextSize(11);
+        b.setAllCaps(false);
+        b.setPadding(3, 0, 3, 0);
         b.setBackground(background(PANEL, edge));
         return b;
     }
@@ -99,48 +98,127 @@ float syncSpeed = 1.0f;
 
     void buildInterface() {
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(BLACK);
+        LinearLayout root = horizontal();
+        root.setPadding(7, 7, 7, 7);
+        root.setBackgroundColor(BLACK);
 
-        LinearLayout root = vertical();
-        root.setPadding(10, 8, 10, 15);
+        // DECK A - BAL OLDAL
+        root.addView(
+            createDeck("DECK A", RED, true),
+            new LinearLayout.LayoutParams(0, -1, 1.15f)
+        );
 
-        root.addView(text("BEST SYNC STAR", 27, RED));
-        root.addView(text(
-            "PROFESSIONAL DJ MIXING STUDIO", 10, GREY));
+        // MASTER MIXER - KÖZÉP
+        root.addView(
+            createMixer(),
+            new LinearLayout.LayoutParams(0, -1, 0.85f)
+        );
 
-        root.addView(createDeck("DECK A | RED", RED, true));
-        root.addView(createDeck("DECK B | WHITE", WHITE, false));
+        // DECK B - JOBB OLDAL
+        root.addView(
+            createDeck("DECK B", WHITE, false),
+            new LinearLayout.LayoutParams(0, -1, 1.15f)
+        );
 
-        root.addView(text("DUAL CHANNEL EQUALIZER", 18, WHITE));
+        setContentView(root);
+    }
 
-        LinearLayout equalizers = horizontal();
+    LinearLayout createDeck(
+        String name, int color, boolean first) {
 
-        equalizers.addView(createEQ("DECK A", RED, true),
-            new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout panel = vertical();
 
-        equalizers.addView(createEQ("DECK B", WHITE, false),
-            new LinearLayout.LayoutParams(0, -2, 1));
+        panel.setPadding(7, 5, 7, 5);
+        panel.setGravity(Gravity.CENTER);
+        panel.setBackground(background(PANEL, color));
 
-        root.addView(equalizers);
+        panel.addView(text(name, 22, color));
 
-        // MASTER CROSSFADER
-        root.addView(text("MASTER CROSSFADER", 17, RED));
+        panel.addView(text(
+            "PROFESSIONAL DJ DECK", 9, GREY));
 
-        LinearLayout labels = horizontal();
-        labels.addView(text("A", 18, RED),
-            new LinearLayout.LayoutParams(0, -2, 1));
-        labels.addView(text("B", 18, WHITE),
-            new LinearLayout.LayoutParams(0, -2, 1));
+        panel.addView(text(
+            "WAVEFORM | 1 - 8 BEATS", 10, WHITE));
 
-        root.addView(labels);
+        BeatView waveform = new BeatView(this, color);
+
+        panel.addView(
+            waveform,
+            new LinearLayout.LayoutParams(-1, 65)
+        );
+
+        TextView status = text(
+            "NINCS BETÖLTÖTT ZENE", 11, WHITE);
+
+        if (first) statusA = status;
+        else statusB = status;
+
+        panel.addView(status);
+
+        LinearLayout controls = horizontal();
+
+        Button load = button("LOAD MUSIC", color);
+        Button play = button("PLAY / PAUSE", color);
+
+        controls.addView(
+            load,
+            new LinearLayout.LayoutParams(0, 48, 1)
+        );
+
+        controls.addView(
+            play,
+            new LinearLayout.LayoutParams(0, 48, 1)
+        );
+
+        panel.addView(controls);
+
+        load.setOnClickListener(v -> chooseMusic(first));
+        play.setOnClickListener(v -> togglePlayer(first));
+
+        panel.addView(text(
+            "CHANNEL EQUALIZER", 13, color));
+
+        panel.addView(createEQ(name, color, first));
+
+        return panel;
+    }
+
+    LinearLayout createMixer() {
+
+        LinearLayout mixer = vertical();
+
+        mixer.setPadding(6, 5, 6, 5);
+        mixer.setGravity(Gravity.CENTER);
+        mixer.setBackground(background(
+            Color.rgb(15, 15, 19), RED));
+
+        mixer.addView(text(
+            "MASTER", 19, RED));
+
+        mixer.addView(text(
+            "MIXER", 19, WHITE));
+
+        View line = new View(this);
+        line.setBackgroundColor(RED);
+
+        mixer.addView(
+            line,
+            new LinearLayout.LayoutParams(-1, 2)
+        );
+
+        mixer.addView(text(
+            "CROSSFADER", 12, WHITE));
+
+        mixer.addView(text(
+            "A  ◀     ▶  B", 12, GREY));
 
         crossfader = new SeekBar(this);
         crossfader.setMax(100);
         crossfader.setProgress(50);
         crossfader.setProgressTintList(
             ColorStateList.valueOf(RED));
+
+        mixer.addView(crossfader);
 
         crossfader.setOnSeekBarChangeListener(
             new SeekBar.OnSeekBarChangeListener() {
@@ -154,55 +232,71 @@ float syncSpeed = 1.0f;
                 public void onStopTrackingTouch(SeekBar s) {}
             });
 
-        root.addView(crossfader);
+        View line2 = new View(this);
+        line2.setBackgroundColor(GREY);
 
-        // DECK VOLUME
-        root.addView(text("CHANNEL VOLUME", 16, WHITE));
+        mixer.addView(
+            line2,
+            new LinearLayout.LayoutParams(-1, 1)
+        );
 
-        LinearLayout volumes = horizontal();
+        mixer.addView(text(
+            "CHANNEL VOLUME", 12, WHITE));
 
-        LinearLayout va = vertical();
-        va.addView(text("DECK A", 13, RED));
+        mixer.addView(text(
+            "DECK A", 11, RED));
 
         volumeA = new SeekBar(this);
         volumeA.setMax(100);
         volumeA.setProgress(100);
         volumeA.setProgressTintList(
             ColorStateList.valueOf(RED));
-        va.addView(volumeA);
 
-        LinearLayout vb = vertical();
-        vb.addView(text("DECK B", 13, WHITE));
+        mixer.addView(volumeA);
+
+        mixer.addView(text(
+            "DECK B", 11, WHITE));
 
         volumeB = new SeekBar(this);
         volumeB.setMax(100);
         volumeB.setProgress(100);
         volumeB.setProgressTintList(
             ColorStateList.valueOf(WHITE));
-        vb.addView(volumeB);
 
-        volumes.addView(va,
-            new LinearLayout.LayoutParams(0, -2, 1));
-        volumes.addView(vb,
-            new LinearLayout.LayoutParams(0, -2, 1));
-
-        root.addView(volumes);
+        mixer.addView(volumeB);
 
         volumeA.setOnSeekBarChangeListener(volumeListener());
         volumeB.setOnSeekBarChangeListener(volumeListener());
 
-        masterStatus = text("MASTER MIXER | READY", 14, WHITE);
-        root.addView(masterStatus);
+        View line3 = new View(this);
+        line3.setBackgroundColor(RED);
 
-        scroll.addView(root);
-        setContentView(scroll);
+        mixer.addView(
+            line3,
+            new LinearLayout.LayoutParams(-1, 2)
+        );
+
+        masterStatus = text(
+            "MASTER READY", 12, WHITE);
+
+        mixer.addView(masterStatus);
+
+        mixer.addView(text(
+            "BEST SYNC STAR", 11, RED));
+
+        return mixer;
     }
 
     SeekBar.OnSeekBarChangeListener volumeListener() {
+
         return new SeekBar.OnSeekBarChangeListener() {
+
             public void onProgressChanged(
                 SeekBar s, int p, boolean user) {
-                updateMixer(crossfader.getProgress());
+
+                if (crossfader != null) {
+                    updateMixer(crossfader.getProgress());
+                }
             }
 
             public void onStartTrackingTouch(SeekBar s) {}
@@ -210,67 +304,32 @@ float syncSpeed = 1.0f;
         };
     }
 
-    LinearLayout createDeck(
-        String name, int color, boolean first) {
-
-        LinearLayout panel = vertical();
-        panel.setPadding(8, 10, 8, 10);
-        panel.setBackground(background(PANEL, color));
-
-        panel.addView(text(name, 19, color));
-
-        panel.addView(text(
-            "WAVEFORM | 1 - 8 BEATS", 11, WHITE));
-
-        BeatView waveform = new BeatView(this, color);
-        panel.addView(waveform,
-            new LinearLayout.LayoutParams(-1, 105));
-
-        TextView status = text(
-            "NINCS BETÖLTÖTT ZENE", 12, WHITE);
-
-        if (first) statusA = status;
-        else statusB = status;
-
-        panel.addView(status);
-
-        panel.addView(text("◎", 60, color));
-
-        LinearLayout controls = horizontal();
-
-        Button load = button("LOAD MUSIC", color);
-        Button play = button("PLAY / PAUSE", color);
-
-        controls.addView(load,
-            new LinearLayout.LayoutParams(0, 55, 1));
-
-        controls.addView(play,
-            new LinearLayout.LayoutParams(0, 55, 1));
-
-        panel.addView(controls);
-
-        load.setOnClickListener(v -> chooseMusic(first));
-        play.setOnClickListener(v -> togglePlayer(first));
-
-        return panel;
-    }
-
     LinearLayout createEQ(
         String name, int color, boolean first) {
 
         LinearLayout panel = vertical();
-        panel.setPadding(5, 8, 5, 8);
-        panel.setBackground(background(PANEL, color));
 
-        panel.addView(text(name, 15, color));
+        panel.setPadding(5, 3, 5, 3);
+        panel.setBackground(background(
+            Color.rgb(12, 12, 15), color));
 
-        String[] labels = {"BASS", "MID", "TREBLE"};
+        String[] labels = {
+            "BASS", "MID", "TREBLE"
+        };
 
         for (int i = 0; i < 3; i++) {
 
             final int band = i;
 
-            panel.addView(text(labels[i], 12, WHITE));
+            LinearLayout row = horizontal();
+
+            TextView label = text(
+                labels[i], 10, color);
+
+            row.addView(
+                label,
+                new LinearLayout.LayoutParams(65, -2)
+            );
 
             SeekBar seek = new SeekBar(this);
             seek.setMax(100);
@@ -278,7 +337,12 @@ float syncSpeed = 1.0f;
             seek.setProgressTintList(
                 ColorStateList.valueOf(color));
 
-            panel.addView(seek);
+            row.addView(
+                seek,
+                new LinearLayout.LayoutParams(0, -2, 1)
+            );
+
+            panel.addView(row);
 
             if (first) eqA[i] = seek;
             else eqB[i] = seek;
@@ -288,7 +352,6 @@ float syncSpeed = 1.0f;
 
                     public void onProgressChanged(
                         SeekBar s, int p, boolean user) {
-
                         applyEQ(first);
                     }
 
@@ -308,14 +371,16 @@ float syncSpeed = 1.0f;
         intent.setType("audio/*");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
 
-        startActivityForResult(intent, first ? 101 : 102);
+        startActivityForResult(
+            intent, first ? 101 : 102);
     }
 
     @Override
     protected void onActivityResult(
         int requestCode, int resultCode, Intent data) {
 
-        super.onActivityResult(requestCode, resultCode, data);
+        super.onActivityResult(
+            requestCode, resultCode, data);
 
         if (resultCode != RESULT_OK || data == null) return;
 
@@ -342,6 +407,7 @@ float syncSpeed = 1.0f;
                 else playerB = p;
 
                 try {
+
                     Equalizer eq = new Equalizer(
                         0, p.getAudioSessionId());
 
@@ -353,6 +419,7 @@ float syncSpeed = 1.0f;
                     applyEQ(first);
 
                 } catch (Exception e) {
+
                     Toast.makeText(this,
                         "Az EQ nem támogatott ezen a készüléken",
                         Toast.LENGTH_LONG).show();
@@ -384,6 +451,7 @@ float syncSpeed = 1.0f;
             mp.prepareAsync();
 
         } catch (Exception e) {
+
             Toast.makeText(this,
                 "Nem sikerült betölteni a zenét",
                 Toast.LENGTH_LONG).show();
@@ -427,6 +495,7 @@ float syncSpeed = 1.0f;
             }
 
         } catch (Exception e) {
+
             Toast.makeText(this,
                 "EQ beállítási hiba",
                 Toast.LENGTH_SHORT).show();
@@ -438,9 +507,11 @@ float syncSpeed = 1.0f;
         MediaPlayer mp = first ? playerA : playerB;
 
         if (mp == null) {
+
             Toast.makeText(this,
                 "Először tölts be egy zenét!",
                 Toast.LENGTH_SHORT).show();
+
             return;
         }
 
@@ -461,6 +532,7 @@ float syncSpeed = 1.0f;
             updateMixer(crossfader.getProgress());
 
         } catch (Exception e) {
+
             Toast.makeText(this,
                 "Lejátszási hiba",
                 Toast.LENGTH_SHORT).show();
@@ -469,41 +541,54 @@ float syncSpeed = 1.0f;
 
     void updateMixer(int progress) {
 
+        if (volumeA == null || volumeB == null) return;
+
         float a = (100 - progress) / 100f;
         float b = progress / 100f;
 
         float va = volumeA.getProgress() / 100f;
         float vb = volumeB.getProgress() / 100f;
 
-        if (playerA != null)
-            playerA.setVolume(a * va, a * va);
+        try {
 
-        if (playerB != null)
-            playerB.setVolume(b * vb, b * vb);
+            if (playerA != null)
+                playerA.setVolume(a * va, a * va);
+
+            if (playerB != null)
+                playerB.setVolume(b * vb, b * vb);
+
+        } catch (Exception ignored) {}
     }
 
     void releaseDeck(boolean first) {
 
         try {
+
             if (first) {
+
                 if (equalizerA != null) {
                     equalizerA.release();
                     equalizerA = null;
                 }
+
                 if (playerA != null) {
                     playerA.release();
                     playerA = null;
                 }
+
             } else {
+
                 if (equalizerB != null) {
                     equalizerB.release();
                     equalizerB = null;
                 }
+
                 if (playerB != null) {
                     playerB.release();
                     playerB = null;
                 }
             }
+
         } catch (Exception ignored) {}
     }
 
@@ -537,10 +622,11 @@ float syncSpeed = 1.0f;
 
                 canvas.drawLine(x, 0, x, h, paint);
 
-                paint.setTextSize(15);
+                paint.setTextSize(12);
+
                 canvas.drawText(
                     String.valueOf(i + 1),
-                    x + 5, 17, paint);
+                    x + 5, 14, paint);
 
                 for (int j = 0; j < 5; j++) {
 
@@ -548,7 +634,7 @@ float syncSpeed = 1.0f;
 
                     float offset = (float)(
                         Math.abs(Math.sin(
-                            (i * 5 + j) * 2.1)) * 22);
+                            (i * 5 + j) * 2.1)) * 18);
 
                     float bx = x + w / 40f * j + 4;
 
