@@ -28,7 +28,16 @@ public class MainActivity extends Activity {
 
     SeekBar[] eqA = new SeekBar[3];
     SeekBar[] eqB = new SeekBar[3];
+int bpmA = 120;
+int bpmB = 120;
 
+TextView bpmTextA;
+TextView bpmTextB;
+
+SeekBar bpmSeekA;
+SeekBar bpmSeekB;
+
+float syncSpeed = 1.0f;
     final int RED = Color.rgb(255, 25, 45);
     final int WHITE = Color.WHITE;
     final int BLACK = Color.rgb(8, 8, 10);
