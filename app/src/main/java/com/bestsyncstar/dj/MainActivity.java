@@ -43,8 +43,15 @@ public class MainActivity extends Activity {
 
     int bpmA = 120, bpmB = 120;
     boolean syncActive = false;
-    // true = A igazodik B-hez (B a master); false = B igazodik A-hoz (A a master)
+    // true = A sebessége és üteme igazodik B-hez (B a master); false = B igazodik A-hoz (A a master)
     boolean syncTargetIsA = true;
+    long lastPhaseAlignMs = 0L;
+
+    ArrayList<Float> bassPeaksA = new ArrayList<>();
+    ArrayList<Float> bassPeaksB = new ArrayList<>();
+    ArrayList<Integer> beatTimesMsA = new ArrayList<>();
+    ArrayList<Integer> beatTimesMsB = new ArrayList<>();
+
     int[] cueA = {-1, -1, -1}, cueB = {-1, -1, -1};
     boolean loopA = false, loopB = false;
     int loopStartA = 0, loopStartB = 0, loopLengthA = 0, loopLengthB = 0;
@@ -142,7 +149,7 @@ public class MainActivity extends Activity {
         LinearLayout topBar = hBox(6);
         topBar.setBackground(cardDrawable(DECK_BG, BORDER_DIM, 10f, 1));
         timeTextA = labelView("00:00 / --:--", 11, DECK_A_COLOR, true);
-        TextView brand = labelView("BEST SYNC STAR  //  PRO DECK ENGINE", 12, TEXT_WHITE, true);
+        TextView brand = labelView("BEST SYNC STAR  //  BEAT & BASS SYNC", 12, TEXT_WHITE, true);
         timeTextB = labelView("00:00 / --:--", 11, DECK_B_COLOR, true);
         topBar.addView(timeTextA, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         topBar.addView(brand, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.5f));
@@ -250,7 +257,7 @@ public class MainActivity extends Activity {
                     bpmTextB.setText(val + ".0 BPM");
                     if (syncActive && !syncTargetIsA && !user) return;
                 }
-                if (syncActive) applySyncFollower();
+                if (syncActive) applySyncFollower(true);
             }
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
@@ -335,7 +342,6 @@ public class MainActivity extends Activity {
         volRow.addView(colB, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         mixer.addView(volRow);
 
-        // Külön SYNC A és SYNC B gomb egymás mellett
         LinearLayout syncRow = hBox(0);
         Button syncABtn = deckButton("SYNC A", DECK_A_COLOR, false);
         Button syncBBtn = deckButton("SYNC B", DECK_B_COLOR, false);
@@ -426,7 +432,7 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "EQ nem támogatott", Toast.LENGTH_SHORT).show();
                 }
                 updateMixer(crossfader.getProgress());
-                if (syncActive) applySyncFollower();
+                if (syncActive) applySyncFollower(true);
                 masterStatus.setText("TRACKS READY");
             });
 
@@ -447,9 +453,13 @@ public class MainActivity extends Activity {
             if (first) {
                 if (equalizerA != null) { equalizerA.release(); equalizerA = null; }
                 if (playerA != null) { playerA.release(); playerA = null; }
+                bassPeaksA.clear();
+                beatTimesMsA.clear();
             } else {
                 if (equalizerB != null) { equalizerB.release(); equalizerB = null; }
                 if (playerB != null) { playerB.release(); playerB = null; }
+                bassPeaksB.clear();
+                beatTimesMsB.clear();
             }
         } catch (Exception ignored) {}
     }
@@ -459,8 +469,18 @@ public class MainActivity extends Activity {
             MediaPlayer mp = first ? playerA : playerB;
             TextView st = first ? statusA : statusB;
             if (mp == null) return;
-            if (mp.isPlaying()) { mp.pause(); st.setText("PAUSED"); }
-            else { mp.start(); st.setText("PLAYING"); }
+            if (mp.isPlaying()) {
+                mp.pause();
+                st.setText("PAUSED");
+                if (syncActive) {
+                    applyEQ(true);
+                    applyEQ(false);
+                }
+            } else {
+                mp.start();
+                st.setText("PLAYING");
+                if (syncActive) applySyncFollower(true);
+            }
         } catch (Exception ignored) {}
     }
 
@@ -475,6 +495,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "CUE " + (index + 1) + " SET", Toast.LENGTH_SHORT).show();
             } else {
                 mp.seekTo(cues[index]);
+                if (syncActive) alignBeatPhase(true);
             }
         } catch (Exception ignored) {}
     }
@@ -497,6 +518,10 @@ public class MainActivity extends Activity {
     boolean isLooping(boolean first) { return first ? loopA : loopB; }
 
     void applyEQ(boolean first) {
+        applyEQWithBassTrim(first, 0f);
+    }
+
+    void applyEQWithBassTrim(boolean first, float bassTrimRatio) {
         try {
             Equalizer eq = first ? equalizerA : equalizerB;
             SeekBar[] bars = first ? eqA : eqB;
@@ -506,6 +531,10 @@ public class MainActivity extends Activity {
             short maxLevel = eq.getBandLevelRange()[1];
             for (int i = 0; i < Math.min(3, bands); i++) {
                 float norm = (bars[i] != null ? bars[i].getProgress() : 50) / 100f;
+                // index 2 = LOW / bass sáv finom korrekciója együttszólásnál
+                if (i == 2 && bassTrimRatio > 0f) {
+                    norm = Math.max(0f, norm - bassTrimRatio);
+                }
                 short level = (short) (minLevel + norm * (maxLevel - minLevel));
                 eq.setBandLevel((short) i, level);
             }
@@ -524,19 +553,19 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    // SYNC A: A sebessége/BPM-je igazodik B-hez
+    // SYNC A: A sebessége és üteme igazodik B-hez
     void activateSyncForA() {
         syncActive = true;
         syncTargetIsA = true;
-        applySyncFollower();
+        applySyncFollower(true);
         if (masterStatus != null) masterStatus.setText("SYNC A → " + bpmA + " BPM");
     }
 
-    // SYNC B: B sebessége/BPM-je igazodik A-hoz
+    // SYNC B: B sebessége és üteme igazodik A-hoz
     void activateSyncForB() {
         syncActive = true;
         syncTargetIsA = false;
-        applySyncFollower();
+        applySyncFollower(true);
         if (masterStatus != null) masterStatus.setText("SYNC B → " + bpmB + " BPM");
     }
 
@@ -544,25 +573,112 @@ public class MainActivity extends Activity {
         syncActive = false;
         setPlaybackTempo(playerA, 1.0f);
         setPlaybackTempo(playerB, 1.0f);
+        applyEQWithBassTrim(true, 0f);
+        applyEQWithBassTrim(false, 0f);
         if (masterStatus != null) masterStatus.setText("SYNC OFF");
     }
 
-    void applySyncFollower() {
+    void applySyncFollower(boolean forcePhaseAlign) {
         if (!syncActive) return;
+
         if (syncTargetIsA) {
-            // A követi B-t
             bpmA = bpmB;
             if (bpmTextA != null) bpmTextA.setText(bpmA + ".0 BPM");
             if (bpmSeekA != null) bpmSeekA.setProgress(Math.max(0, Math.min(120, bpmA - 60)));
             setPlaybackTempo(playerA, bpmA / 120f);
+            setPlaybackTempo(playerB, bpmB / 120f);
             if (masterStatus != null) masterStatus.setText("SYNC A → " + bpmA + " BPM");
         } else {
-            // B követi A-t
             bpmB = bpmA;
             if (bpmTextB != null) bpmTextB.setText(bpmB + ".0 BPM");
             if (bpmSeekB != null) bpmSeekB.setProgress(Math.max(0, Math.min(120, bpmB - 60)));
             setPlaybackTempo(playerB, bpmB / 120f);
+            setPlaybackTempo(playerA, bpmA / 120f);
             if (masterStatus != null) masterStatus.setText("SYNC B → " + bpmB + " BPM");
+        }
+
+        alignBeatPhase(forcePhaseAlign);
+        updateBassBalanceForDualPlay();
+    }
+
+    void alignBeatPhase(boolean force) {
+        if (!syncActive) return;
+        long now = System.currentTimeMillis();
+        if (!force && now - lastPhaseAlignMs < 220L) return;
+
+        MediaPlayer follower = syncTargetIsA ? playerA : playerB;
+        MediaPlayer master = syncTargetIsA ? playerB : playerA;
+        if (follower == null || master == null) return;
+
+        try {
+            int activeBpm = Math.max(60, syncTargetIsA ? bpmB : bpmA);
+            int beatMs = Math.max(200, 60000 / activeBpm);
+
+            int masterPos = master.getCurrentPosition();
+            int followerPos = follower.getCurrentPosition();
+            int followerDur = follower.getDuration();
+            if (followerDur <= 0) return;
+
+            ArrayList<Integer> masterBeats = syncTargetIsA ? beatTimesMsB : beatTimesMsA;
+            ArrayList<Integer> followerBeats = syncTargetIsA ? beatTimesMsA : beatTimesMsB;
+
+            int masterPhase = findNearestBeatPhase(masterPos, masterBeats, beatMs);
+            int followerPhase = findNearestBeatPhase(followerPos, followerBeats, beatMs);
+
+            int diff = masterPhase - followerPhase;
+            // Átváltás [-beatMs/2, +beatMs/2] tartományba
+            while (diff > beatMs / 2) diff -= beatMs;
+            while (diff < -beatMs / 2) diff += beatMs;
+
+            if (Math.abs(diff) > 18 && Math.abs(diff) < beatMs / 2) {
+                int targetPos = Math.max(0, Math.min(followerDur - 50, followerPos + diff));
+                follower.seekTo(targetPos);
+                lastPhaseAlignMs = now;
+            }
+        } catch (Exception ignored) {}
+    }
+
+    int findNearestBeatPhase(int currentPosMs, ArrayList<Integer> detectedBeats, int fallbackBeatMs) {
+        if (detectedBeats != null && !detectedBeats.isEmpty()) {
+            int bestBeat = detectedBeats.get(0);
+            int bestDist = Math.abs(currentPosMs - bestBeat);
+            for (int i = 1; i < detectedBeats.size(); i++) {
+                int b = detectedBeats.get(i);
+                int dist = Math.abs(currentPosMs - b);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    bestBeat = b;
+                }
+                if (b > currentPosMs + fallbackBeatMs) break;
+            }
+            if (bestDist <= fallbackBeatMs) {
+                return bestBeat % fallbackBeatMs;
+            }
+        }
+        return currentPosMs % fallbackBeatMs;
+    }
+
+    void updateBassBalanceForDualPlay() {
+        boolean playingA = false, playingB = false;
+        try {
+            playingA = playerA != null && playerA.isPlaying();
+            playingB = playerB != null && playerB.isPlaying();
+        } catch (Exception ignored) {}
+
+        if (!syncActive || !(playingA && playingB)) {
+            applyEQWithBassTrim(true, 0f);
+            applyEQWithBassTrim(false, 0f);
+            return;
+        }
+
+        // Mindkét oldal egyszerre szól szinkronban: enyhe mély-korrekció a követett oldalon, hogy ne ütközzön a basszus
+        float trim = 0.16f;
+        if (syncTargetIsA) {
+            applyEQWithBassTrim(true, trim);
+            applyEQWithBassTrim(false, 0f);
+        } else {
+            applyEQWithBassTrim(true, 0f);
+            applyEQWithBassTrim(false, trim);
         }
     }
 
@@ -600,6 +716,10 @@ public class MainActivity extends Activity {
                         if (waveformB != null && durB > 0) waveformB.setProgress((float) curB / durB);
                         if (timeTextB != null) timeTextB.setText(formatTime(curB) + " / " + (durB > 0 ? formatTime(durB) : "--:--"));
                     }
+                    if (syncActive) {
+                        alignBeatPhase(false);
+                        updateBassBalanceForDualPlay();
+                    }
                 } catch (Exception ignored) {}
                 handler.postDelayed(this, 50);
             }
@@ -620,6 +740,9 @@ public class MainActivity extends Activity {
             MediaExtractor extractor = null;
             MediaCodec codec = null;
             ArrayList<Float> peaks = new ArrayList<>();
+            ArrayList<Float> bassPeaks = new ArrayList<>();
+            ArrayList<Integer> beatTimes = new ArrayList<>();
+
             try {
                 extractor = new MediaExtractor();
                 extractor.setDataSource(this, uri, null);
@@ -640,7 +763,11 @@ public class MainActivity extends Activity {
                 MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
                 boolean inputDone = false, outputDone = false;
                 float peak = 0;
+                float bassAccum = 0;
+                float prevLowSample = 0;
+                float prevBassLevel = 0;
                 int sampleCount = 0;
+                long lastBeatMs = -250L;
 
                 while (!outputDone) {
                     if (!inputDone) {
@@ -663,27 +790,61 @@ public class MainActivity extends Activity {
                     int outIndex = codec.dequeueOutputBuffer(info, 10000);
                     if (outIndex >= 0) {
                         ByteBuffer output = codec.getOutputBuffer(outIndex);
+                        long ptsMs = Math.max(0L, info.presentationTimeUs / 1000L);
                         if (output != null && info.size > 0) {
                             output.position(info.offset);
                             output.limit(info.offset + info.size);
                             output.order(ByteOrder.LITTLE_ENDIAN);
                             while (output.remaining() >= 2) {
                                 short sample = output.getShort();
-                                float amp = Math.abs(sample) / 32768f;
+                                float normSample = sample / 32768f;
+                                float amp = Math.abs(normSample);
                                 if (amp > peak) peak = amp;
+
+                                // Egyszerű aluláteresztő szűrő a mély / basszus tartomány kiemeléséhez
+                                float lowSample = prevLowSample + 0.14f * (normSample - prevLowSample);
+                                prevLowSample = lowSample;
+                                float bassAmp = Math.abs(lowSample);
+                                if (bassAmp > bassAccum) bassAccum = bassAmp;
+
                                 sampleCount++;
-                                if (sampleCount >= 2048) { peaks.add(peak); peak = 0; sampleCount = 0; }
+                                if (sampleCount >= 2048) {
+                                    peaks.add(peak);
+                                    bassPeaks.add(bassAccum);
+
+                                    // Basszus-tranziens / ütem csúcs érzékelése
+                                    if (bassAccum > 0.22f && bassAccum > prevBassLevel * 1.25f && (ptsMs - lastBeatMs) >= 240L) {
+                                        beatTimes.add((int) ptsMs);
+                                        lastBeatMs = ptsMs;
+                                    }
+                                    prevBassLevel = bassAccum;
+
+                                    peak = 0;
+                                    bassAccum = 0;
+                                    sampleCount = 0;
+                                }
                             }
                         }
                         codec.releaseOutputBuffer(outIndex, false);
                         if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true;
                     }
                 }
-                if (sampleCount > 0) peaks.add(peak);
+                if (sampleCount > 0) {
+                    peaks.add(peak);
+                    bassPeaks.add(bassAccum);
+                }
 
                 runOnUiThread(() -> {
-                    WaveformView target = first ? waveformA : waveformB;
-                    if (target != null) target.setPeaks(peaks);
+                    if (first) {
+                        bassPeaksA = bassPeaks;
+                        beatTimesMsA = beatTimes;
+                        if (waveformA != null) waveformA.setPeaks(peaks);
+                    } else {
+                        bassPeaksB = bassPeaks;
+                        beatTimesMsB = beatTimes;
+                        if (waveformB != null) waveformB.setPeaks(peaks);
+                    }
+                    if (syncActive) alignBeatPhase(true);
                 });
             } catch (Exception ignored) {
             } finally {
