@@ -24,8 +24,8 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
-import android.media.PlaybackParams;
 import android.media.MediaRecorder;
+import android.media.PlaybackParams;
 import android.media.audiofx.EnvironmentalReverb;
 import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
@@ -284,7 +284,6 @@ public class MainActivity extends Activity {
         LinearLayout root = vBox(6);
         root.setBackgroundColor(BG_DARK);
 
-        // Felső sáv: idő A + középen fogaskerék menügomb + idő B
         LinearLayout topBar = hBox(4);
         topBar.setBackground(cardDrawable(DECK_BG, BORDER_DIM, 10f, 1));
         timeTextA = labelView("00:00 / --:--", 11, DECK_A_COLOR, true);
@@ -317,7 +316,6 @@ public class MainActivity extends Activity {
         topBar.addView(timeTextB, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(topBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // Kontrasztos hangsávok a tetején + tekerés (seek) engedélyezve
         LinearLayout waveSection = vBox(4);
         waveSection.setBackground(cardDrawable(Color.rgb(8, 11, 17), BORDER_DIM, 10f, 2));
         waveformA = new WaveformView(this, DECK_A_COLOR);
@@ -373,7 +371,6 @@ public class MainActivity extends Activity {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ));
 
-        // Tornádós város + képernyőbe vágódó "Best Sync Star" STOP tábla (min. 3 mp)
         TornadoStopIntroView introView = new TornadoStopIntroView(this);
         mainContainer.addView(introView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -391,7 +388,6 @@ public class MainActivity extends Activity {
         FrameLayout menuHost = new FrameLayout(this);
         menuHost.setClickable(true);
 
-        // Háttérben a STOP tábla a "Best Sync Star" felirattal
         StopSignBackgroundView bgStop = new StopSignBackgroundView(this);
         menuHost.addView(bgStop, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -847,8 +843,7 @@ public class MainActivity extends Activity {
         fxRowLp.setMargins(0, 2, 0, 3);
         mixer.addView(fxBtnRow, fxRowLp);
 
-        recBtn = deckButton("REC 00:00", REC_RED, false);
-        recBtn.setText("REC MP3");
+        recBtn = deckButton("REC MP3", REC_RED, false);
         recBtn.setOnClickListener(v -> toggleRecording());
         LinearLayout.LayoutParams recBtnLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.76f);
         recBtnLp.setMargins(0, 2, 0, 2);
@@ -1678,7 +1673,6 @@ public class MainActivity extends Activity {
         return path;
     }
 
-    // ÜDVÖZLŐ KÉP: VÁROS TORNÁDÓVAL + KÉPERNYŐBE VÁGÓDÓ "Best Sync Star" STOP TÁBLA (MIN. 3 MP)
     static class TornadoStopIntroView extends View {
         private final Paint skyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint cityPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1741,7 +1735,6 @@ public class MainActivity extends Activity {
             float t = elapsed / 1000f;
             canvas.drawRect(0, 0, w, h, skyPaint);
 
-            // Várossziluett alul
             float horizonY = h * 0.74f;
             int buildings = 14;
             float bw = w / (float) buildings;
@@ -1750,7 +1743,6 @@ public class MainActivity extends Activity {
                 canvas.drawRect(i * bw + 2f, horizonY - bh, (i + 1) * bw - 2f, h, cityPaint);
             }
 
-            // Tornádó tölcsér a város felett
             float tornadoBaseX = w * 0.68f + (float) Math.sin(t * 2.2f) * (w * 0.06f);
             float tornadoBaseY = horizonY;
             float tornadoTopY = h * 0.10f;
@@ -1758,61 +1750,3 @@ public class MainActivity extends Activity {
             for (int rIdx = 0; rIdx < rings; rIdx++) {
                 float frac = rIdx / (float) (rings - 1);
                 float y = tornadoTopY + frac * (tornadoBaseY - tornadoTopY);
-                float halfWidth = 10f + frac * (w * 0.095f);
-                float sway = (float) Math.sin(t * 9f + rIdx * 0.55f) * (8f + frac * 14f);
-                tornadoPaint.setStrokeWidth(2.2f + frac * 4.5f);
-                canvas.drawLine(tornadoBaseX + sway - halfWidth, y, tornadoBaseX + sway + halfWidth, y, tornadoPaint);
-            }
-
-            // Képernyőbe becsapódó / vágódó STOP tábla a "Best Sync Star" felirattal
-            float impactProgress = Math.min(1f, elapsed / 650f);
-            float eased = 1f - (1f - impactProgress) * (1f - impactProgress);
-            float startX = -w * 0.35f;
-            float targetX = w * 0.42f;
-            float signCx = startX + (targetX - startX) * eased;
-            float signCy = h * 0.48f + (impactProgress < 1f ? (float) Math.sin(t * 45f) * 6f : (float) Math.sin(t * 18f) * 2.5f);
-            float signRadius = Math.min(w, h) * 0.27f;
-
-            canvas.save();
-            float slamAngle = -28f * (1f - eased);
-            canvas.rotate(slamAngle, signCx, signCy);
-
-            Path oct = buildOctagonPath(signCx, signCy, signRadius);
-            canvas.drawPath(oct, stopRedPaint);
-            stopBorderPaint.setStrokeWidth(Math.max(4f, signRadius * 0.06f));
-            canvas.drawPath(oct, stopBorderPaint);
-
-            stopTextPaint.setTextSize(signRadius * 0.42f);
-            canvas.drawText("STOP", signCx, signCy - signRadius * 0.08f, stopTextPaint);
-
-            brandTextPaint.setTextSize(signRadius * 0.21f);
-            canvas.drawText("Best Sync Star", signCx, signCy + signRadius * 0.30f, brandTextPaint);
-            canvas.restore();
-
-            postInvalidateDelayed(20);
-        }
-    }
-
-    // MENÜ HÁTTERÉBEN MEGJELENŐ STOP TÁBLA "Best Sync Star" FELIRATTAL
-    static class StopSignBackgroundView extends View {
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint stopRedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint stopBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint stopTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint brandTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        StopSignBackgroundView(android.content.Context context) {
-            super(context);
-            bgPaint.setColor(Color.rgb(8, 10, 16));
-            stopRedPaint.setStyle(Paint.Style.FILL);
-            stopRedPaint.setColor(Color.argb(175, 210, 26, 42));
-            stopBorderPaint.setStyle(Paint.Style.STROKE);
-            stopBorderPaint.setColor(Color.argb(190, 255, 255, 255));
-
-            stopTextPaint.setColor(Color.argb(200, 255, 255, 255));
-            stopTextPaint.setTextAlign(Paint.Align.CENTER);
-            stopTextPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-
-            brandTextPaint.setColor(Color.argb(225, 255, 214, 48));
-            brandTextPaint.setTextAlign(Paint.Align.CENTER);
-            brandTextPaint.set
