@@ -24,8 +24,8 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
-import android.media.MediaRecorder;
 import android.media.PlaybackParams;
+import android.media.MediaRecorder;
 import android.media.audiofx.EnvironmentalReverb;
 import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
@@ -43,6 +43,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -59,6 +60,8 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     private static final int REQ_AUDIO_PERMISSION = 205;
+    private static final int REQ_PLAYLIST_PICK = 301;
+    private static final long INTRO_MIN_DURATION_MS = 3500L;
 
     MediaPlayer playerA, playerB;
     Equalizer equalizerA, equalizerB;
@@ -73,8 +76,10 @@ public class MainActivity extends Activity {
     WaveformView waveformA, waveformB;
     VinylTurntableView vinylA, vinylB;
     PageFlipPanel fxEqPanelA, fxEqPanelB;
+    FrameLayout rootOverlayHost;
+    View menuOverlayView;
 
-    Button syncABtn, syncBBtn, fxABtn, fxBBtn, recBtn;
+    Button syncABtn, syncBBtn, fxABtn, fxBBtn, recBtn, gearBtn;
 
     float bpmA = 120.0f, bpmB = 120.0f;
     boolean syncActive = false;
@@ -88,11 +93,24 @@ public class MainActivity extends Activity {
     int echoMixB = 0, reverbMixB = 0, filterMixB = 50;
 
     boolean isRecording = false;
+    long recordStartMs = 0L;
     private AudioRecord audioRecord;
     private Thread recordingThread;
     private File currentRecordFile;
     private Uri currentRecordUri;
     private OutputStream recordOutStream;
+
+    static class PlaylistItem {
+        final Uri uri;
+        final String title;
+
+        PlaylistItem(Uri uri, String title) {
+            this.uri = uri;
+            this.title = title;
+        }
+    }
+
+    final ArrayList<PlaylistItem> playlist = new ArrayList<>();
 
     ArrayList<Integer> beatGridMsA = new ArrayList<>();
     ArrayList<Integer> beatGridMsB = new ArrayList<>();
@@ -261,25 +279,69 @@ public class MainActivity extends Activity {
     void buildInterface() {
         FrameLayout mainContainer = new FrameLayout(this);
         mainContainer.setBackgroundColor(BG_DARK);
+        rootOverlayHost = mainContainer;
 
         LinearLayout root = vBox(6);
         root.setBackgroundColor(BG_DARK);
 
-        LinearLayout topBar = hBox(6);
+        // Felső sáv: idő A + középen fogaskerék menügomb + idő B
+        LinearLayout topBar = hBox(4);
         topBar.setBackground(cardDrawable(DECK_BG, BORDER_DIM, 10f, 1));
         timeTextA = labelView("00:00 / --:--", 11, DECK_A_COLOR, true);
-        TextView brand = labelView("BEST SYNC STAR  //  STUDIO VINYL & BASS ENGINE", 12, TEXT_WHITE, true);
+
+        LinearLayout centerTop = hBox(2);
+        centerTop.setGravity(Gravity.CENTER);
+        TextView brand = labelView("BEST SYNC STAR", 11, TEXT_WHITE, true);
+        gearBtn = new Button(this);
+        gearBtn.setText("⚙");
+        gearBtn.setTextSize(13f);
+        gearBtn.setTextColor(ACCENT_GOLD);
+        gearBtn.setPadding(8, 1, 8, 1);
+        gearBtn.setMinWidth(0);
+        gearBtn.setMinimumWidth(0);
+        gearBtn.setMinHeight(0);
+        gearBtn.setMinimumHeight(0);
+        gearBtn.setBackground(cardDrawable(CARD_BG, ACCENT_GOLD, 8f, 1));
+        gearBtn.setOnClickListener(v -> openMenuOverlay());
+
+        LinearLayout.LayoutParams gearLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        gearLp.setMargins(8, 0, 0, 0);
+        centerTop.addView(brand);
+        centerTop.addView(gearBtn, gearLp);
+
         timeTextB = labelView("00:00 / --:--", 11, DECK_B_COLOR, true);
         topBar.addView(timeTextA, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        topBar.addView(brand, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.5f));
+        topBar.addView(centerTop, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.5f));
         topBar.addView(timeTextB, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(topBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // Kontrasztos hangsávok a tetején
+        // Kontrasztos hangsávok a tetején + tekerés (seek) engedélyezve
         LinearLayout waveSection = vBox(4);
         waveSection.setBackground(cardDrawable(Color.rgb(8, 11, 17), BORDER_DIM, 10f, 2));
         waveformA = new WaveformView(this, DECK_A_COLOR);
         waveformB = new WaveformView(this, DECK_B_COLOR);
+
+        waveformA.setOnSeekListener(posMs -> {
+            try {
+                if (playerA != null) {
+                    playerA.seekTo(posMs);
+                    int dur = playerA.getDuration();
+                    if (dur > 0) waveformA.setProgress((float) posMs / dur);
+                }
+            } catch (Exception ignored) {}
+        });
+        waveformB.setOnSeekListener(posMs -> {
+            try {
+                if (playerB != null) {
+                    playerB.seekTo(posMs);
+                    int dur = playerB.getDuration();
+                    if (dur > 0) waveformB.setProgress((float) posMs / dur);
+                }
+            } catch (Exception ignored) {}
+        });
+
         LinearLayout.LayoutParams waveParamsA = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         waveParamsA.setMargins(0, 0, 0, 4);
         LinearLayout.LayoutParams waveParamsB = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
@@ -311,15 +373,132 @@ public class MainActivity extends Activity {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ));
 
-        // Felvezető teljes képernyős animált "Best Sync Star" réteg
-        final IntroOverlayView introView = new IntroOverlayView(this, () -> {
-            // Az animáció végekor automatikusan eltűnik
-        });
+        // Tornádós város + képernyőbe vágódó "Best Sync Star" STOP tábla (min. 3 mp)
+        TornadoStopIntroView introView = new TornadoStopIntroView(this);
         mainContainer.addView(introView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ));
 
         setContentView(mainContainer);
+    }
+
+    void openMenuOverlay() {
+        if (menuOverlayView != null) {
+            rootOverlayHost.removeView(menuOverlayView);
+            menuOverlayView = null;
+        }
+
+        FrameLayout menuHost = new FrameLayout(this);
+        menuHost.setClickable(true);
+
+        // Háttérben a STOP tábla a "Best Sync Star" felirattal
+        StopSignBackgroundView bgStop = new StopSignBackgroundView(this);
+        menuHost.addView(bgStop, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+
+        LinearLayout card = vBox(10);
+        card.setBackground(cardDrawable(Color.argb(215, 11, 15, 23), ACCENT_GOLD, 14f, 2));
+
+        LinearLayout topRow = hBox(2);
+        TextView menuTitle = labelView("MENU & PLAYLIST", 13, ACCENT_GOLD, true);
+        Button addTracksBtn = deckButton("+ ADD PLAYLIST", ACCENT_GOLD, true);
+        addTracksBtn.setOnClickListener(v -> choosePlaylistTracks());
+
+        Button closeBtn = deckButton("CLOSE", REC_RED, false);
+        closeBtn.setOnClickListener(v -> closeMenuOverlay());
+
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        addLp.setMargins(6, 0, 6, 0);
+
+        topRow.addView(menuTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        topRow.addView(addTracksBtn, addLp);
+        topRow.addView(closeBtn, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+        card.addView(topRow);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout listContainer = vBox(4);
+
+        if (playlist.isEmpty()) {
+            TextView empty = labelView("PLAYLIST IS EMPTY — TAP '+ ADD PLAYLIST'", 10, TEXT_MUTED, true);
+            listContainer.addView(empty);
+        } else {
+            for (int i = 0; i < playlist.size(); i++) {
+                final PlaylistItem item = playlist.get(i);
+                LinearLayout row = hBox(4);
+                row.setBackground(cardDrawable(Color.argb(225, 22, 29, 41), BORDER_DIM, 8f, 1));
+
+                TextView nameView = labelView((i + 1) + ". " + item.title, 10, TEXT_WHITE, true);
+                nameView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                nameView.setEllipsize(TextUtils.TruncateAt.END);
+
+                Button loadA = deckButton("TO A", DECK_A_COLOR, false);
+                loadA.setOnClickListener(v -> {
+                    closeMenuOverlay();
+                    loadTrackIntoDeck(item.uri, true, item.title);
+                });
+
+                Button loadB = deckButton("TO B", DECK_B_COLOR, false);
+                loadB.setOnClickListener(v -> {
+                    closeMenuOverlay();
+                    loadTrackIntoDeck(item.uri, false, item.title);
+                });
+
+                LinearLayout.LayoutParams btnLpA = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+                btnLpA.setMargins(4, 0, 4, 0);
+                LinearLayout.LayoutParams btnLpB = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+
+                row.addView(nameView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                row.addView(loadA, btnLpA);
+                row.addView(loadB, btnLpB);
+
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+                rowLp.setMargins(0, 0, 0, 4);
+                listContainer.addView(row, rowLp);
+            }
+        }
+
+        scroll.addView(listContainer);
+        card.addView(scroll, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ));
+
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        );
+        cardLp.setMargins(36, 22, 36, 22);
+        menuHost.addView(card, cardLp);
+
+        menuOverlayView = menuHost;
+        rootOverlayHost.addView(menuOverlayView, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+    }
+
+    void closeMenuOverlay() {
+        if (menuOverlayView != null) {
+            rootOverlayHost.removeView(menuOverlayView);
+            menuOverlayView = null;
+        }
+    }
+
+    void choosePlaylistTracks() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("audio/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(intent, REQ_PLAYLIST_PICK);
     }
 
     LinearLayout createDeck(String title, int color, boolean first) {
@@ -466,7 +645,6 @@ public class MainActivity extends Activity {
         padRowLp.setMargins(0, 4, 0, 4);
         panel.addView(padRow, padRowLp);
 
-        // Könyvlapozó átváltású EQ / FX panel
         View eqCard = buildEqCard(color, first);
         View fxCard = buildFxCard(color, first);
         PageFlipPanel flipPanel = new PageFlipPanel(this, eqCard, fxCard, color, first);
@@ -554,7 +732,6 @@ public class MainActivity extends Activity {
                 rev.setReverbLevel(wet);
                 rev.setRoomLevel((short) (-1500 + (progress / 100f) * 1500));
             } else if (fxIdx == 2) {
-                // Szűrő hatás a mély/magas EQ sávokon keresztül
                 Equalizer eq = first ? equalizerA : equalizerB;
                 if (eq != null) {
                     short minL = eq.getBandLevelRange()[0];
@@ -652,7 +829,6 @@ public class MainActivity extends Activity {
         xfLp.setMargins(0, 2, 0, 3);
         mixer.addView(xfBox, xfLp);
 
-        // Crossfader alatt középen: FX A és FX B gombok
         LinearLayout fxBtnRow = hBox(0);
         fxABtn = deckButton("FX A", ACCENT_GOLD, false);
         fxBBtn = deckButton("FX B", ACCENT_GOLD, false);
@@ -671,8 +847,8 @@ public class MainActivity extends Activity {
         fxRowLp.setMargins(0, 2, 0, 3);
         mixer.addView(fxBtnRow, fxRowLp);
 
-        // Recorder gomb + állapot
-        recBtn = deckButton("REC MP3", REC_RED, false);
+        recBtn = deckButton("REC 00:00", REC_RED, false);
+        recBtn.setText("REC MP3");
         recBtn.setOnClickListener(v -> toggleRecording());
         LinearLayout.LayoutParams recBtnLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.76f);
         recBtnLp.setMargins(0, 2, 0, 2);
@@ -715,7 +891,7 @@ public class MainActivity extends Activity {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 startStudioRecording();
             } else {
-                Toast.makeText(this, "Mikrofon/hangrögzítési engedély szükséges a felvételhez", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Hangrögzítési engedély szükséges a felvételhez", Toast.LENGTH_SHORT).show();
             }
         }
     }
@@ -760,10 +936,11 @@ public class MainActivity extends Activity {
 
             audioRecord.startRecording();
             isRecording = true;
+            recordStartMs = System.currentTimeMillis();
             styleButtonState(recBtn, REC_RED, true);
-            recBtn.setText("STOP REC");
+            if (recBtn != null) recBtn.setText("STOP 00:00");
             if (recStatusText != null) {
-                recStatusText.setText("REC ● 44.1kHz");
+                recStatusText.setText("REC ● 00:00");
                 recStatusText.setTextColor(REC_RED);
             }
             Toast.makeText(this, "Felvétel indítva: " + fileName, Toast.LENGTH_SHORT).show();
@@ -774,7 +951,6 @@ public class MainActivity extends Activity {
                     while (isRecording && audioRecord != null && recordOutStream != null) {
                         int read = audioRecord.read(pcmBuf, 0, pcmBuf.length);
                         if (read > 0) {
-                            // Stúdió 16-bit 44.1 kHz PCM adat írása a rögzített .mp3 fájlba
                             recordOutStream.write(pcmBuf, 0, read);
                         }
                     }
@@ -831,16 +1007,38 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null) return;
+
+        if (requestCode == REQ_PLAYLIST_PICK) {
+            if (data.getClipData() != null) {
+                int count = data.getClipData().getItemCount();
+                for (int i = 0; i < count; i++) {
+                    Uri u = data.getClipData().getItemAt(i).getUri();
+                    if (u != null) {
+                        playlist.add(new PlaylistItem(u, extractTrackMetadata(u)));
+                    }
+                }
+            } else if (data.getData() != null) {
+                Uri u = data.getData();
+                playlist.add(new PlaylistItem(u, extractTrackMetadata(u)));
+            }
+            Toast.makeText(this, "Playlist frissítve (" + playlist.size() + " szám)", Toast.LENGTH_SHORT).show();
+            openMenuOverlay();
+            return;
+        }
+
         Uri uri = data.getData();
         if (uri == null) return;
         boolean first = requestCode == 101;
         if (!first && requestCode != 102) return;
+        loadTrackIntoDeck(uri, first, extractTrackMetadata(uri));
+    }
+
+    void loadTrackIntoDeck(Uri uri, boolean first, String trackName) {
         final TextView status = first ? statusA : statusB;
         final TextView metaView = first ? trackInfoA : trackInfoB;
 
         try {
             releaseDeck(first);
-            String trackName = extractTrackMetadata(uri);
             if (metaView != null) {
                 metaView.setText(trackName);
                 metaView.setTextColor(first ? DECK_A_COLOR : DECK_B_COLOR);
@@ -1244,6 +1442,12 @@ public class MainActivity extends Activity {
                         }
                         if (timeTextB != null) timeTextB.setText(formatTime(curB) + " / " + (durB > 0 ? formatTime(durB) : "--:--"));
                     }
+                    if (isRecording) {
+                        int elapsedMs = (int) Math.max(0L, System.currentTimeMillis() - recordStartMs);
+                        String recTime = formatTime(elapsedMs);
+                        if (recBtn != null) recBtn.setText("STOP " + recTime);
+                        if (recStatusText != null) recStatusText.setText("REC ● " + recTime);
+                    }
                     if (syncActive) {
                         applySoftBassPhaseNudge();
                         updateSyncBlinkVisuals();
@@ -1461,48 +1665,64 @@ public class MainActivity extends Activity {
         return grid;
     }
 
-    // TELJES KÉPERNYŐS FELVEZETŐ MOZGÓ KÉP + LÜKTETŐ, REMEGŐ "Best Sync Star" FELIRAT
-    static class IntroOverlayView extends View {
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint waveLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    static Path buildOctagonPath(float cx, float cy, float radius) {
+        Path path = new Path();
+        for (int i = 0; i < 8; i++) {
+            double angle = Math.toRadians(22.5 + i * 45.0);
+            float px = cx + (float) (Math.cos(angle) * radius);
+            float py = cy + (float) (Math.sin(angle) * radius);
+            if (i == 0) path.moveTo(px, py);
+            else path.lineTo(px, py);
+        }
+        path.close();
+        return path;
+    }
+
+    // ÜDVÖZLŐ KÉP: VÁROS TORNÁDÓVAL + KÉPERNYŐBE VÁGÓDÓ "Best Sync Star" STOP TÁBLA (MIN. 3 MP)
+    static class TornadoStopIntroView extends View {
+        private final Paint skyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint cityPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tornadoPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stopRedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stopBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stopTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint brandTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
         private final long startMs = System.currentTimeMillis();
-        private final Runnable onFinish;
         private boolean finished = false;
 
-        IntroOverlayView(android.content.Context context, Runnable onFinish) {
+        TornadoStopIntroView(android.content.Context context) {
             super(context);
-            this.onFinish = onFinish;
-            bgPaint.setColor(Color.rgb(6, 8, 14));
+            skyPaint.setColor(Color.rgb(12, 16, 26));
+            cityPaint.setColor(Color.rgb(24, 30, 44));
+            tornadoPaint.setStyle(Paint.Style.STROKE);
+            tornadoPaint.setStrokeCap(Paint.Cap.ROUND);
+            tornadoPaint.setColor(Color.argb(185, 130, 145, 175));
 
-            waveLinePaint.setStyle(Paint.Style.STROKE);
-            waveLinePaint.setStrokeWidth(2.5f);
+            stopRedPaint.setStyle(Paint.Style.FILL);
+            stopRedPaint.setColor(Color.rgb(218, 26, 42));
 
-            glowPaint.setColor(Color.argb(120, 0, 198, 255));
-            glowPaint.setStyle(Paint.Style.FILL);
+            stopBorderPaint.setStyle(Paint.Style.STROKE);
+            stopBorderPaint.setColor(Color.WHITE);
 
-            textPaint.setColor(Color.WHITE);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            stopTextPaint.setColor(Color.WHITE);
+            stopTextPaint.setTextAlign(Paint.Align.CENTER);
+            stopTextPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
 
-            subPaint.setColor(Color.rgb(255, 196, 0));
-            subPaint.setTextAlign(Paint.Align.CENTER);
-            subPaint.setTypeface(Typeface.MONOSPACE);
+            brandTextPaint.setColor(Color.rgb(255, 214, 48));
+            brandTextPaint.setTextAlign(Paint.Align.CENTER);
+            brandTextPaint.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
 
             setClickable(true);
-            setOnClickListener(v -> dismissIntro());
         }
 
-        private void dismissIntro() {
+        private void finishIntro() {
             if (finished) return;
             finished = true;
             setVisibility(GONE);
             if (getParent() instanceof ViewGroup) {
                 ((ViewGroup) getParent()).removeView(this);
             }
-            if (onFinish != null) onFinish.run();
         }
 
         @Override
@@ -1513,375 +1733,86 @@ public class MainActivity extends Activity {
             if (w <= 0 || h <= 0) return;
 
             long elapsed = System.currentTimeMillis() - startMs;
+            if (elapsed >= INTRO_MIN_DURATION_MS) {
+                finishIntro();
+                return;
+            }
+
             float t = elapsed / 1000f;
+            canvas.drawRect(0, 0, w, h, skyPaint);
 
-            // 2.6 másodperc után automatikusan eltűnik
-            if (elapsed >= 2600L) {
-                dismissIntro();
-                return;
+            // Várossziluett alul
+            float horizonY = h * 0.74f;
+            int buildings = 14;
+            float bw = w / (float) buildings;
+            for (int i = 0; i < buildings; i++) {
+                float bh = h * (0.10f + ((i * 37) % 19) * 0.01f);
+                canvas.drawRect(i * bw + 2f, horizonY - bh, (i + 1) * bw - 2f, h, cityPaint);
             }
 
-            float alphaFactor = elapsed > 2100L ? Math.max(0f, 1f - (elapsed - 2100L) / 500f) : 1f;
-
-            canvas.drawRect(0, 0, w, h, bgPaint);
-
-            // Mozgó háttérhullámok és pulzáló kör
-            float pulse = 1.0f + 0.12f * (float) Math.sin(t * 9.0f);
-            float jitterX = (float) Math.sin(t * 52.0f) * 5.5f * pulse;
-            float jitterY = (float) Math.cos(t * 64.0f) * 4.5f * pulse;
-
-            glowPaint.setColor(Color.argb((int) (95 * alphaFactor), 255, 72, 48));
-            canvas.drawCircle(w * 0.5f + jitterX, h * 0.5f + jitterY, Math.min(w, h) * 0.36f * pulse, glowPaint);
-
-            for (int row = -2; row <= 2; row++) {
-                Path p = new Path();
-                float baseY = h * 0.5f + row * (h * 0.14f);
-                for (int x = 0; x <= w; x += 24) {
-                    float normX = x / (float) w;
-                    float y = baseY + (float) Math.sin(normX * 8f + t * 5f + row) * 18f * pulse;
-                    if (x == 0) p.moveTo(x, y);
-                    else p.lineTo(x, y);
-                }
-                int c = (row % 2 == 0)
-                    ? Color.argb((int) (130 * alphaFactor), 0, 198, 255)
-                    : Color.argb((int) (130 * alphaFactor), 255, 72, 48);
-                waveLinePaint.setColor(c);
-                canvas.drawPath(p, waveLinePaint);
+            // Tornádó tölcsér a város felett
+            float tornadoBaseX = w * 0.68f + (float) Math.sin(t * 2.2f) * (w * 0.06f);
+            float tornadoBaseY = horizonY;
+            float tornadoTopY = h * 0.10f;
+            int rings = 18;
+            for (int rIdx = 0; rIdx < rings; rIdx++) {
+                float frac = rIdx / (float) (rings - 1);
+                float y = tornadoTopY + frac * (tornadoBaseY - tornadoTopY);
+                float halfWidth = 10f + frac * (w * 0.095f);
+                float sway = (float) Math.sin(t * 9f + rIdx * 0.55f) * (8f + frac * 14f);
+                tornadoPaint.setStrokeWidth(2.2f + frac * 4.5f);
+                canvas.drawLine(tornadoBaseX + sway - halfWidth, y, tornadoBaseX + sway + halfWidth, y, tornadoPaint);
             }
 
-            // Lüktető + remegő Best Sync Star felirat
-            float textSize = Math.min(w * 0.085f, h * 0.22f) * pulse;
-            textPaint.setTextSize(textSize);
-            textPaint.setAlpha((int) (255 * alphaFactor));
-
-            float cx = w * 0.5f + jitterX;
-            float cy = h * 0.5f + textSize * 0.34f + jitterY;
-
-            // Színeltolásos remegés-utóhatás
-            Paint ghostPaint = new Paint(textPaint);
-            ghostPaint.setColor(Color.argb((int) (140 * alphaFactor), 255, 72, 48));
-            canvas.drawText("Best Sync Star", cx - 4f, cy - 2f, ghostPaint);
-
-            ghostPaint.setColor(Color.argb((int) (140 * alphaFactor), 0, 198, 255));
-            canvas.drawText("Best Sync Star", cx + 4f, cy + 2f, ghostPaint);
-
-            canvas.drawText("Best Sync Star", cx, cy, textPaint);
-
-            subPaint.setTextSize(Math.max(12f, h * 0.045f));
-            subPaint.setAlpha((int) (220 * alphaFactor));
-            canvas.drawText("LOADING DECK ENGINE...", w * 0.5f, h * 0.78f, subPaint);
-
-            postInvalidateDelayed(25);
-        }
-    }
-
-    // KÖNYVLAPOZÓ (PAGE FLIP) KONTAINERTÁROLÓ AZ EQ ÉS FX KÖZÖTT
-    static class PageFlipPanel extends FrameLayout {
-        private final View frontView;
-        private final View backView;
-        private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Camera camera = new Camera();
-        private final Matrix matrix = new Matrix();
-        private boolean showingFx = false;
-        private float flipProgress = 0f; // 0 = EQ, 1 = FX
-        private float targetProgress = 0f;
-
-        PageFlipPanel(android.content.Context context, View eqView, View fxView, int accentColor, boolean isLeft) {
-            super(context);
-            this.frontView = eqView;
-            this.backView = fxView;
-            setWillNotDraw(false);
-            setClipChildren(false);
-            setClipToPadding(false);
-
-            shadowPaint.setStyle(Paint.Style.FILL);
-            shadowPaint.setColor(Color.argb(120, 0, 0, 0));
-
-            addView(frontView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-            addView(backView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-            backView.setVisibility(GONE);
-        }
-
-        void flipTo(boolean fx) {
-            this.showingFx = fx;
-            this.targetProgress = fx ? 1f : 0f;
-            animateFlip();
-        }
-
-        private void animateFlip() {
-            removeCallbacks(flipStep);
-            post(flipStep);
-        }
-
-        private final Runnable flipStep = new Runnable() {
-            @Override
-            public void run() {
-                float diff = targetProgress - flipProgress;
-                if (Math.abs(diff) < 0.03f) {
-                    flipProgress = targetProgress;
-                    frontView.setVisibility(showingFx ? GONE : VISIBLE);
-                    backView.setVisibility(showingFx ? VISIBLE : GONE);
-                    invalidate();
-                    return;
-                }
-                flipProgress += diff * 0.28f;
-                boolean pastHalf = flipProgress >= 0.5f;
-                frontView.setVisibility(pastHalf ? GONE : VISIBLE);
-                backView.setVisibility(pastHalf ? VISIBLE : GONE);
-                invalidate();
-                postDelayed(this, 16);
-            }
-        };
-
-        @Override
-        protected void dispatchDraw(Canvas canvas) {
-            int w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) {
-                super.dispatchDraw(canvas);
-                return;
-            }
-
-            // Könyvlap-forgás bal gerinc mentén (x = 0)
-            float angle;
-            if (flipProgress < 0.5f) {
-                angle = -180f * flipProgress;
-            } else {
-                angle = 180f * (1f - flipProgress);
-            }
+            // Képernyőbe becsapódó / vágódó STOP tábla a "Best Sync Star" felirattal
+            float impactProgress = Math.min(1f, elapsed / 650f);
+            float eased = 1f - (1f - impactProgress) * (1f - impactProgress);
+            float startX = -w * 0.35f;
+            float targetX = w * 0.42f;
+            float signCx = startX + (targetX - startX) * eased;
+            float signCy = h * 0.48f + (impactProgress < 1f ? (float) Math.sin(t * 45f) * 6f : (float) Math.sin(t * 18f) * 2.5f);
+            float signRadius = Math.min(w, h) * 0.27f;
 
             canvas.save();
-            camera.save();
-            camera.setLocation(0f, 0f, -12f);
-            camera.rotateY(angle);
-            camera.getMatrix(matrix);
-            camera.restore();
+            float slamAngle = -28f * (1f - eased);
+            canvas.rotate(slamAngle, signCx, signCy);
 
-            // Gerinc-tengely bal oldalon
-            matrix.preTranslate(0f, -h * 0.5f);
-            matrix.postTranslate(0f, h * 0.5f);
-            canvas.concat(matrix);
+            Path oct = buildOctagonPath(signCx, signCy, signRadius);
+            canvas.drawPath(oct, stopRedPaint);
+            stopBorderPaint.setStrokeWidth(Math.max(4f, signRadius * 0.06f));
+            canvas.drawPath(oct, stopBorderPaint);
 
-            super.dispatchDraw(canvas);
+            stopTextPaint.setTextSize(signRadius * 0.42f);
+            canvas.drawText("STOP", signCx, signCy - signRadius * 0.08f, stopTextPaint);
 
-            // Lapozás közbeni gerinc-árnyék és hajlított lapél-kiemelés
-            float curlIntensity = 1f - Math.abs(flipProgress - 0.5f) * 2f;
-            if (curlIntensity > 0.02f) {
-                LinearGradient foldGrad = new LinearGradient(
-                    0f, 0f, w * 0.25f, 0f,
-                    Color.argb((int) (140 * curlIntensity), 0, 0, 0),
-                    Color.argb(0, 0, 0, 0),
-                    Shader.TileMode.CLAMP
-                );
-                Paint gradPaint = new Paint();
-                gradPaint.setShader(foldGrad);
-                canvas.drawRect(0f, 0f, w * 0.25f, h, gradPaint);
-            }
-
+            brandTextPaint.setTextSize(signRadius * 0.21f);
+            canvas.drawText("Best Sync Star", signCx, signCy + signRadius * 0.30f, brandTextPaint);
             canvas.restore();
+
+            postInvalidateDelayed(20);
         }
     }
 
-    // KONTRASZTOS HANGSÁV BASSZUS- ÉS ÜTEMJELÖLÉSSEL
-    static class WaveformView extends View {
+    // MENÜ HÁTTERÉBEN MEGJELENŐ STOP TÁBLA "Best Sync Star" FELIRATTAL
+    static class StopSignBackgroundView extends View {
         private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint playedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint bassPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint bassMarkerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint beatPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint midLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint cursorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stopRedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stopBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stopTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint brandTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        private ArrayList<Float> peaks = new ArrayList<>();
-        private ArrayList<Float> bassLevels = new ArrayList<>();
-        private ArrayList<Integer> beatGridMs = new ArrayList<>();
-        private int trackDurationMs = 1;
-        private float progress = 0f;
-
-        WaveformView(android.content.Context context, int color) {
+        StopSignBackgroundView(android.content.Context context) {
             super(context);
-            bgPaint.setColor(Color.rgb(7, 9, 14));
-            // Erősebb kontraszt a még lejátszatlan és a már lejátszott hanghullámok között
-            barPaint.setColor(Color.argb(175, Color.red(color), Color.green(color), Color.blue(color)));
-            barPaint.setStrokeWidth(2.6f);
-            playedPaint.setColor(Color.rgb(255, 255, 255));
-            playedPaint.setStrokeWidth(3.0f);
-            bassPaint.setColor(Color.argb(245, 255, 190, 0));
-            bassPaint.setStrokeWidth(3.2f);
-            bassMarkerPaint.setColor(Color.argb(230, 255, 60, 120));
-            bassMarkerPaint.setStrokeWidth(2.5f);
-            beatPaint.setColor(Color.argb(115, 180, 220, 255));
-            beatPaint.setStrokeWidth(1.5f);
-            midLinePaint.setColor(Color.argb(65, 255, 255, 255));
-            midLinePaint.setStrokeWidth(1f);
-            cursorPaint.setColor(Color.rgb(0, 255, 170));
-            cursorPaint.setStrokeWidth(3.5f);
-        }
+            bgPaint.setColor(Color.rgb(8, 10, 16));
+            stopRedPaint.setStyle(Paint.Style.FILL);
+            stopRedPaint.setColor(Color.argb(175, 210, 26, 42));
+            stopBorderPaint.setStyle(Paint.Style.STROKE);
+            stopBorderPaint.setColor(Color.argb(190, 255, 255, 255));
 
-        void setAnalysisData(ArrayList<Float> newPeaks, ArrayList<Float> newBass, ArrayList<Integer> grid, int durationMs) {
-            this.peaks = newPeaks != null ? newPeaks : new ArrayList<>();
-            this.bassLevels = newBass != null ? newBass : new ArrayList<>();
-            this.beatGridMs = grid != null ? grid : new ArrayList<>();
-            this.trackDurationMs = Math.max(1, durationMs);
-            invalidate();
-        }
+            stopTextPaint.setColor(Color.argb(200, 255, 255, 255));
+            stopTextPaint.setTextAlign(Paint.Align.CENTER);
+            stopTextPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
 
-        void setProgress(float progress) {
-            this.progress = Math.max(0f, Math.min(1f, progress));
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            canvas.drawRect(0, 0, w, h, bgPaint);
-            float midY = h / 2f, cx = progress * w;
-
-            canvas.drawLine(0, midY, w, midY, midLinePaint);
-
-            if (!beatGridMs.isEmpty() && trackDurationMs > 0) {
-                for (int beatMs : beatGridMs) {
-                    float bx = (beatMs / (float) trackDurationMs) * w;
-                    if (bx >= 0f && bx <= w) {
-                        canvas.drawLine(bx, 0, bx, h, beatPaint);
-                    }
-                }
-            }
-
-            if (!peaks.isEmpty()) {
-                int count = peaks.size();
-                for (int x = 0; x < w; x += 2) {
-                    int idx = Math.min(count - 1, (int) ((x / (float) w) * count));
-                    float amp = Math.min(1.0f, peaks.get(idx) * 1.25f);
-                    float barH = Math.max(3f, amp * (h - 6));
-                    canvas.drawLine(x, midY - barH / 2f, x, midY + barH / 2f, x <= cx ? playedPaint : barPaint);
-
-                    if (!bassLevels.isEmpty()) {
-                        int bIdx = Math.min(bassLevels.size() - 1, idx);
-                        float bassAmp = bassLevels.get(bIdx);
-                        if (bassAmp > 0.14f) {
-                            float bassH = Math.min(h - 3f, Math.max(4f, bassAmp * (h - 3) * 1.2f));
-                            canvas.drawLine(x, h - bassH, x, h - 1f, bassPaint);
-                            if (bassAmp > 0.25f) {
-                                canvas.drawLine(x, 1f, x, 6f, bassMarkerPaint);
-                            }
-                        }
-                    }
-                }
-            }
-            canvas.drawLine(cx, 0, cx, h, cursorPaint);
-        }
-    }
-
-    static class VinylTurntableView extends View {
-        private final Paint vinylBodyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint groovePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint spindlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint armBasePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint armRodPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint needlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        private OnJogSeekListener listener;
-        private float lastX = 0f, lastY = 0f;
-        private float rotationAngle = 0f;
-        private boolean tonearmEngaged = false;
-
-        VinylTurntableView(android.content.Context context, int accentColor, boolean isLeftDeck) {
-            super(context);
-
-            vinylBodyPaint.setStyle(Paint.Style.FILL);
-            vinylBodyPaint.setColor(Color.rgb(14, 16, 20));
-
-            groovePaint.setStyle(Paint.Style.STROKE);
-            groovePaint.setStrokeWidth(1.2f);
-            groovePaint.setColor(Color.rgb(38, 44, 54));
-
-            labelPaint.setStyle(Paint.Style.FILL);
-            labelPaint.setColor(accentColor);
-
-            spindlePaint.setStyle(Paint.Style.FILL);
-            spindlePaint.setColor(Color.rgb(220, 226, 235));
-
-            armBasePaint.setStyle(Paint.Style.FILL);
-            armBasePaint.setColor(Color.rgb(65, 75, 92));
-
-            armRodPaint.setStyle(Paint.Style.STROKE);
-            armRodPaint.setStrokeWidth(4f);
-            armRodPaint.setStrokeCap(Paint.Cap.ROUND);
-            armRodPaint.setColor(Color.rgb(215, 222, 232));
-
-            needlePaint.setStyle(Paint.Style.FILL);
-            needlePaint.setColor(Color.rgb(255, 210, 40));
-        }
-
-        void setOnJogSeekListener(OnJogSeekListener listener) { this.listener = listener; }
-
-        void setRotationAngle(float angleDeg) {
-            this.rotationAngle = angleDeg % 360f;
-            invalidate();
-        }
-
-        void setTonearmEngaged(boolean engaged) {
-            this.tonearmEngaged = engaged;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-
-            float platterCx = w * 0.44f;
-            float platterCy = h * 0.52f;
-            float r = Math.min(platterCx - 6f, Math.min(platterCy - 6f, h * 0.44f));
-            if (r <= 8f) return;
-
-            canvas.save();
-            canvas.rotate(rotationAngle, platterCx, platterCy);
-
-            canvas.drawCircle(platterCx, platterCy, r, vinylBodyPaint);
-            for (float frac = 0.42f; frac <= 0.92f; frac += 0.08f) {
-                canvas.drawCircle(platterCx, platterCy, r * frac, groovePaint);
-            }
-
-            canvas.drawCircle(platterCx, platterCy, r * 0.34f, labelPaint);
-            canvas.drawLine(platterCx, platterCy, platterCx + r * 0.92f, platterCy, needlePaint);
-            canvas.drawCircle(platterCx, platterCy, r * 0.08f, spindlePaint);
-
-            canvas.restore();
-
-            float pivotX = w * 0.88f;
-            float pivotY = h * 0.16f;
-            float targetX = tonearmEngaged ? platterCx + r * 0.48f : w * 0.84f;
-            float targetY = tonearmEngaged ? platterCy - r * 0.32f : h * 0.56f;
-
-            canvas.drawLine(pivotX, pivotY, targetX, targetY, armRodPaint);
-            canvas.drawCircle(pivotX, pivotY, 7f, armBasePaint);
-            canvas.drawCircle(targetX, targetY, 4.5f, needlePaint);
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent event) {
-            float x = event.getX(), y = event.getY();
-            if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                lastX = x; lastY = y;
-                return true;
-            } else if (event.getAction() == MotionEvent.ACTION_MOVE) {
-                float delta = (x - lastX) - (y - lastY);
-                rotationAngle = (rotationAngle + delta * 2f) % 360f;
-                lastX = x; lastY = y;
-                invalidate();
-                if (listener != null) {
-                    int dur = listener.getDuration(), cur = listener.getCurrentPosition();
-                    if (dur > 0) listener.onSeek(Math.max(0, Math.min(dur, cur + (int) (delta * 25))));
-                }
-                return true;
-            }
-            return super.onTouchEvent(event);
-        }
-    }
-}
+            brandTextPaint.setColor(Color.argb(225, 255, 214, 48));
+            brandTextPaint.setTextAlign(Paint.Align.CENTER);
+            brandTextPaint.set
