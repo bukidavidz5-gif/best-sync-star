@@ -812,7 +812,7 @@ public class MainActivity extends Activity {
         private float progress = 0f;
         private OnWaveformSeekListener seekListener;
 
-        WaveformView(android.content.Context ctx, int color) {
+                WaveformView(android.content.Context ctx, int color) {
             super(ctx);
             bg.setColor(Color.rgb(7, 9, 14));
             bar.setColor(Color.argb(175, Color.red(color), Color.green(color), Color.blue(color)));
@@ -820,4 +820,188 @@ public class MainActivity extends Activity {
             played.setColor(Color.WHITE);
             played.setStrokeWidth(3.0f);
             bass.setColor(Color.argb(245, 255, 190, 0));
-            bass.s
+            bass.setStrokeWidth(3.2f);
+            bassM.setColor(Color.argb(230, 255, 60, 120));
+            bassM.setStrokeWidth(2.5f);
+            beat.setColor(Color.argb(115, 180, 220, 255));
+            beat.setStrokeWidth(1.5f);
+            mid.setColor(Color.argb(65, 255, 255, 255));
+            mid.setStrokeWidth(1f);
+            cur.setColor(Color.rgb(0, 255, 170));
+            cur.setStrokeWidth(3.5f);
+        }
+
+        void setOnSeekListener(OnWaveformSeekListener l) {
+            seekListener = l;
+        }
+
+        void setAnalysisData(ArrayList<Float> p, ArrayList<Float> b, ArrayList<Integer> g, int durMs) {
+            peaks = p != null ? p : new ArrayList<>();
+            bassLevels = b != null ? b : new ArrayList<>();
+            beatGridMs = g != null ? g : new ArrayList<>();
+            trackDurationMs = Math.max(1, durMs);
+            invalidate();
+        }
+
+        void setProgress(float p) {
+            progress = Math.max(0f, Math.min(1f, p));
+            invalidate();
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            int act = e.getActionMasked();
+            if ((act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) && getWidth() > 0) {
+                float r = Math.max(0f, Math.min(1f, e.getX() / (float) getWidth()));
+                progress = r;
+                invalidate();
+                if (seekListener != null && trackDurationMs > 1) {
+                    seekListener.onSeekToMs(Math.round(r * trackDurationMs));
+                }
+                return true;
+            }
+            return super.onTouchEvent(e);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            canvas.drawRect(0, 0, w, h, bg);
+            float midY = h / 2f;
+            float cx = progress * w;
+            canvas.drawLine(0, midY, w, midY, mid);
+            for (int bm : beatGridMs) {
+                float bx = (bm / (float) trackDurationMs) * w;
+                if (bx >= 0f && bx <= w) canvas.drawLine(bx, 0, bx, h, beat);
+            }
+            if (!peaks.isEmpty()) {
+                int cnt = peaks.size();
+                for (int x = 0; x < w; x += 2) {
+                    int idx = Math.min(cnt - 1, (int) ((x / (float) w) * cnt));
+                    float bh = Math.max(3f, Math.min(1.0f, peaks.get(idx) * 1.25f) * (h - 6));
+                    canvas.drawLine(x, midY - bh / 2f, x, midY + bh / 2f, x <= cx ? played : bar);
+                    if (!bassLevels.isEmpty()) {
+                        float ba = bassLevels.get(Math.min(bassLevels.size() - 1, idx));
+                        if (ba > 0.14f) {
+                            float bsh = Math.min(h - 3f, Math.max(4f, ba * (h - 3) * 1.2f));
+                            canvas.drawLine(x, h - bsh, x, h - 1f, bass);
+                            if (ba > 0.25f) canvas.drawLine(x, 1f, x, 6f, bassM);
+                        }
+                    }
+                }
+            }
+            canvas.drawLine(cx, 0, cx, h, cur);
+        }
+    }
+
+    static class VinylTurntableView extends View {
+        private final Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint groove = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint spindle = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint armBase = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint armRod = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint needle = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private OnJogSeekListener listener;
+        private float lastX = 0f;
+        private float lastY = 0f;
+        private float rotationAngle = 0f;
+        private boolean tonearmEngaged = false;
+
+        VinylTurntableView(android.content.Context ctx, int accent) {
+            super(ctx);
+            body.setStyle(Paint.Style.FILL);
+            body.setColor(Color.rgb(14, 16, 20));
+            groove.setStyle(Paint.Style.STROKE);
+            groove.setStrokeWidth(1.2f);
+            groove.setColor(Color.rgb(38, 44, 54));
+            label.setStyle(Paint.Style.FILL);
+            label.setColor(accent);
+            spindle.setStyle(Paint.Style.FILL);
+            spindle.setColor(Color.rgb(220, 226, 235));
+            armBase.setStyle(Paint.Style.FILL);
+            armBase.setColor(Color.rgb(65, 75, 92));
+            armRod.setStyle(Paint.Style.STROKE);
+            armRod.setStrokeWidth(4f);
+            armRod.setStrokeCap(Paint.Cap.ROUND);
+            armRod.setColor(Color.rgb(215, 222, 232));
+            needle.setStyle(Paint.Style.FILL);
+            needle.setColor(Color.rgb(255, 210, 40));
+        }
+
+        void setOnJogSeekListener(OnJogSeekListener l) {
+            listener = l;
+        }
+
+        void setRotationAngle(float deg) {
+            rotationAngle = deg % 360f;
+            invalidate();
+        }
+
+        void setTonearmEngaged(boolean en) {
+            tonearmEngaged = en;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float pcx = w * 0.44f;
+            float pcy = h * 0.52f;
+            float r = Math.min(pcx - 6f, Math.min(pcy - 6f, h * 0.44f));
+            if (r <= 8f) return;
+
+            canvas.save();
+            canvas.rotate(rotationAngle, pcx, pcy);
+            canvas.drawCircle(pcx, pcy, r, body);
+            for (float fr = 0.42f; fr <= 0.92f; fr += 0.08f) {
+                canvas.drawCircle(pcx, pcy, r * fr, groove);
+            }
+            canvas.drawCircle(pcx, pcy, r * 0.34f, label);
+            canvas.drawLine(pcx, pcy, pcx + r * 0.92f, pcy, needle);
+            canvas.drawCircle(pcx, pcy, r * 0.08f, spindle);
+            canvas.restore();
+
+            float px = w * 0.88f;
+            float py = h * 0.16f;
+            float tx = tonearmEngaged ? pcx + r * 0.48f : w * 0.84f;
+            float ty = tonearmEngaged ? pcy - r * 0.32f : h * 0.56f;
+            canvas.drawLine(px, py, tx, ty, armRod);
+            canvas.drawCircle(px, py, 7f, armBase);
+            canvas.drawCircle(tx, ty, 4.5f, needle);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            float x = e.getX();
+            float y = e.getY();
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                lastX = x;
+                lastY = y;
+                return true;
+            }
+            if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                float d = (x - lastX) - (y - lastY);
+                rotationAngle = (rotationAngle + d * 2f) % 360f;
+                lastX = x;
+                lastY = y;
+                invalidate();
+                if (listener != null && listener.getDuration() > 0) {
+                    listener.onSeek(Math.max(
+                        0,
+                        Math.min(listener.getDuration(), listener.getCurrentPosition() + (int) (d * 25))
+                    ));
+                }
+                return true;
+            }
+            return super.onTouchEvent(e);
+        }
+    }
+}
+
