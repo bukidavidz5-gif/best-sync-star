@@ -42,7 +42,9 @@ public class MainActivity extends Activity {
     WaveformView waveformA, waveformB;
 
     int bpmA = 120, bpmB = 120;
-    boolean syncActive = false, masterIsA = true;
+    boolean syncActive = false;
+    // true = A igazodik B-hez (B a master); false = B igazodik A-hoz (A a master)
+    boolean syncTargetIsA = true;
     int[] cueA = {-1, -1, -1}, cueB = {-1, -1, -1};
     boolean loopA = false, loopB = false;
     int loopStartA = 0, loopStartB = 0, loopLengthA = 0, loopLengthB = 0;
@@ -239,9 +241,16 @@ public class MainActivity extends Activity {
         bpmBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean user) {
                 int val = 60 + p;
-                if (first) { bpmA = val; bpmTextA.setText(val + ".0 BPM"); }
-                else { bpmB = val; bpmTextB.setText(val + ".0 BPM"); }
-                if (syncActive) synchronizeDecks(masterIsA);
+                if (first) {
+                    bpmA = val;
+                    bpmTextA.setText(val + ".0 BPM");
+                    if (syncActive && syncTargetIsA && !user) return;
+                } else {
+                    bpmB = val;
+                    bpmTextB.setText(val + ".0 BPM");
+                    if (syncActive && !syncTargetIsA && !user) return;
+                }
+                if (syncActive) applySyncFollower();
             }
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
@@ -326,18 +335,30 @@ public class MainActivity extends Activity {
         volRow.addView(colB, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         mixer.addView(volRow);
 
-        Button syncABtn = deckButton("SYNC A → B", DECK_A_COLOR, false);
-        Button syncBBtn = deckButton("SYNC B → A", DECK_B_COLOR, false);
-        Button resetBtn = deckButton("SYNC OFF", TEXT_MUTED, false);
-        syncABtn.setOnClickListener(v -> syncAToB());
-        syncBBtn.setOnClickListener(v -> syncBToA());
-        resetBtn.setOnClickListener(v -> resetSync());
+        // Külön SYNC A és SYNC B gomb egymás mellett
+        LinearLayout syncRow = hBox(0);
+        Button syncABtn = deckButton("SYNC A", DECK_A_COLOR, false);
+        Button syncBBtn = deckButton("SYNC B", DECK_B_COLOR, false);
+        syncABtn.setOnClickListener(v -> activateSyncForA());
+        syncBBtn.setOnClickListener(v -> activateSyncForB());
 
-        LinearLayout.LayoutParams syncLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.7f);
-        syncLp.setMargins(0, 2, 0, 2);
-        mixer.addView(syncABtn, syncLp);
-        mixer.addView(syncBBtn, syncLp);
-        mixer.addView(resetBtn, syncLp);
+        LinearLayout.LayoutParams syncALp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        syncALp.setMargins(0, 0, 3, 0);
+        LinearLayout.LayoutParams syncBLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        syncBLp.setMargins(3, 0, 0, 0);
+
+        syncRow.addView(syncABtn, syncALp);
+        syncRow.addView(syncBBtn, syncBLp);
+
+        LinearLayout.LayoutParams syncRowLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.7f);
+        syncRowLp.setMargins(0, 2, 0, 2);
+        mixer.addView(syncRow, syncRowLp);
+
+        Button resetBtn = deckButton("SYNC OFF", TEXT_MUTED, false);
+        resetBtn.setOnClickListener(v -> resetSync());
+        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.65f);
+        resetLp.setMargins(0, 2, 0, 2);
+        mixer.addView(resetBtn, resetLp);
 
         LinearLayout xfBox = vBox(4);
         xfBox.setBackground(cardDrawable(CARD_BG, BORDER_DIM, 8f, 1));
@@ -405,6 +426,7 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "EQ nem támogatott", Toast.LENGTH_SHORT).show();
                 }
                 updateMixer(crossfader.getProgress());
+                if (syncActive) applySyncFollower();
                 masterStatus.setText("TRACKS READY");
             });
 
@@ -502,32 +524,45 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    void syncAToB() {
-        syncActive = true; masterIsA = true; synchronizeDecks(true);
-        if (masterStatus != null) masterStatus.setText("MASTER A (" + bpmA + ")");
+    // SYNC A: A sebessége/BPM-je igazodik B-hez
+    void activateSyncForA() {
+        syncActive = true;
+        syncTargetIsA = true;
+        applySyncFollower();
+        if (masterStatus != null) masterStatus.setText("SYNC A → " + bpmA + " BPM");
     }
 
-    void syncBToA() {
-        syncActive = true; masterIsA = false; synchronizeDecks(false);
-        if (masterStatus != null) masterStatus.setText("MASTER B (" + bpmB + ")");
+    // SYNC B: B sebessége/BPM-je igazodik A-hoz
+    void activateSyncForB() {
+        syncActive = true;
+        syncTargetIsA = false;
+        applySyncFollower();
+        if (masterStatus != null) masterStatus.setText("SYNC B → " + bpmB + " BPM");
     }
 
     void resetSync() {
-        syncActive = false; setPlaybackTempo(playerA, 1.0f); setPlaybackTempo(playerB, 1.0f);
+        syncActive = false;
+        setPlaybackTempo(playerA, 1.0f);
+        setPlaybackTempo(playerB, 1.0f);
         if (masterStatus != null) masterStatus.setText("SYNC OFF");
     }
 
-    void synchronizeDecks(boolean aIsMaster) {
-        if (aIsMaster) {
-            bpmB = bpmA;
-            if (bpmTextB != null) bpmTextB.setText(bpmB + ".0 BPM");
-            if (bpmSeekB != null) bpmSeekB.setProgress(Math.max(0, Math.min(120, bpmB - 60)));
-            setPlaybackTempo(playerB, bpmB / 120f);
-        } else {
+    void applySyncFollower() {
+        if (!syncActive) return;
+        if (syncTargetIsA) {
+            // A követi B-t
             bpmA = bpmB;
             if (bpmTextA != null) bpmTextA.setText(bpmA + ".0 BPM");
             if (bpmSeekA != null) bpmSeekA.setProgress(Math.max(0, Math.min(120, bpmA - 60)));
             setPlaybackTempo(playerA, bpmA / 120f);
+            if (masterStatus != null) masterStatus.setText("SYNC A → " + bpmA + " BPM");
+        } else {
+            // B követi A-t
+            bpmB = bpmA;
+            if (bpmTextB != null) bpmTextB.setText(bpmB + ".0 BPM");
+            if (bpmSeekB != null) bpmSeekB.setProgress(Math.max(0, Math.min(120, bpmB - 60)));
+            setPlaybackTempo(playerB, bpmB / 120f);
+            if (masterStatus != null) masterStatus.setText("SYNC B → " + bpmB + " BPM");
         }
     }
 
