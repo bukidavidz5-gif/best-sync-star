@@ -781,3 +781,451 @@ public class MainActivity extends Activity {
                                     inputDone = true;
 
                                 } else {
+                                    long pts = extractor.getSampleTime();
+
+                                    codec.queueInputBuffer(
+                                        inputIndex,
+                                        0,
+                                        size,
+                                        pts,
+                                        0
+                                    );
+
+                                    extractor.advance();
+                                }
+                            }
+                        }
+                    }
+
+                    int outIndex = codec.dequeueOutputBuffer(info, 10000);
+
+                    if (outIndex >= 0) {
+
+                        ByteBuffer output = codec.getOutputBuffer(outIndex);
+
+                        if (output != null && info.size > 0) {
+
+                            output.position(info.offset);
+                            output.limit(info.offset + info.size);
+                            output.order(ByteOrder.LITTLE_ENDIAN);
+
+                            while (output.remaining() >= 2) {
+
+                                short sample = output.getShort();
+                                float amp = Math.abs(sample) / 32768f;
+
+                                if (amp > peak) peak = amp;
+                                sampleCount++;
+
+                                if (sampleCount >= 2048) {
+                                    peaks.add(peak);
+                                    peak = 0;
+                                    sampleCount = 0;
+                                }
+                            }
+                        }
+
+                        codec.releaseOutputBuffer(outIndex, false);
+
+                        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            outputDone = true;
+                        }
+                    }
+                }
+
+                if (sampleCount > 0) {
+                    peaks.add(peak);
+                }
+
+                runOnUiThread(() -> {
+                    WaveformView target = first ? waveformA : waveformB;
+                    if (target != null) {
+                        target.setPeaks(peaks);
+                    }
+                });
+
+            } catch (Exception ignored) {
+
+            } finally {
+
+                try {
+                    if (codec != null) {
+                        codec.stop();
+                        codec.release();
+                    }
+                } catch (Exception ignored) {}
+
+                try {
+                    if (extractor != null) {
+                        extractor.release();
+                    }
+                } catch (Exception ignored) {}
+            }
+        }).start();
+    }
+
+    // PLAYBACK, CUE, LOOP, EQ, MIXER, SYNC
+
+    void releaseDeck(boolean first) {
+        try {
+            if (first) {
+                if (equalizerA != null) {
+                    equalizerA.release();
+                    equalizerA = null;
+                }
+                if (playerA != null) {
+                    playerA.release();
+                    playerA = null;
+                }
+            } else {
+                if (equalizerB != null) {
+                    equalizerB.release();
+                    equalizerB = null;
+                }
+                if (playerB != null) {
+                    playerB.release();
+                    playerB = null;
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void togglePlayer(boolean first) {
+        try {
+            MediaPlayer mp = first ? playerA : playerB;
+            TextView st = first ? statusA : statusB;
+            if (mp == null) return;
+
+            if (mp.isPlaying()) {
+                mp.pause();
+                st.setText(first ? "DECK A - PAUSED" : "DECK B - PAUSED");
+            } else {
+                mp.start();
+                st.setText(first ? "DECK A - PLAYING" : "DECK B - PLAYING");
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void handleCue(boolean first, int index) {
+        try {
+            MediaPlayer mp = first ? playerA : playerB;
+            if (mp == null) return;
+
+            int[] cues = first ? cueA : cueB;
+            int pos = mp.getCurrentPosition();
+
+            if (cues[index] < 0) {
+                cues[index] = pos;
+                Toast.makeText(
+                    this,
+                    "CUE " + (index + 1) + " SET",
+                    Toast.LENGTH_SHORT
+                ).show();
+            } else {
+                mp.seekTo(cues[index]);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void toggleLoop(boolean first) {
+        try {
+            MediaPlayer mp = first ? playerA : playerB;
+            int bpm = first ? bpmA : bpmB;
+            int beatMs = Math.max(200, (60000 / Math.max(60, bpm)) * 4);
+
+            if (first) {
+                loopA = !loopA;
+                if (loopA && mp != null) {
+                    loopStartA = mp.getCurrentPosition();
+                    loopLengthA = beatMs;
+                }
+            } else {
+                loopB = !loopB;
+                if (loopB && mp != null) {
+                    loopStartB = mp.getCurrentPosition();
+                    loopLengthB = beatMs;
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    boolean isLooping(boolean first) {
+        return first ? loopA : loopB;
+    }
+
+    void applyEQ(boolean first) {
+        try {
+            Equalizer eq = first ? equalizerA : equalizerB;
+            SeekBar[] bars = first ? eqA : eqB;
+            if (eq == null) return;
+
+            short bands = eq.getNumberOfBands();
+            short minLevel = eq.getBandLevelRange()[0];
+            short maxLevel = eq.getBandLevelRange()[1];
+
+            for (int i = 0; i < Math.min(3, bands); i++) {
+                float norm = (bars[i] != null ? bars[i].getProgress() : 50) / 100f;
+                short level = (short) (minLevel + norm * (maxLevel - minLevel));
+                eq.setBandLevel((short) i, level);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void updateMixer(int faderPos) {
+        try {
+            float t = faderPos / 100f;
+            float gainA = (float) Math.cos(t * Math.PI / 2.0);
+            float gainB = (float) Math.sin(t * Math.PI / 2.0);
+
+            float volA = (volumeA != null ? volumeA.getProgress() : 100) / 100f;
+            float volB = (volumeB != null ? volumeB.getProgress() : 100) / 100f;
+
+            if (playerA != null) {
+                float finalA = Math.min(1f, gainA * volA);
+                playerA.setVolume(finalA, finalA);
+            }
+            if (playerB != null) {
+                float finalB = Math.min(1f, gainB * volB);
+                playerB.setVolume(finalB, finalB);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    SeekBar.OnSeekBarChangeListener volumeListener() {
+        return new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean user) {
+                if (crossfader != null) {
+                    updateMixer(crossfader.getProgress());
+                }
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        };
+    }
+
+    void syncAToB() {
+        syncActive = true;
+        masterIsA = true;
+        synchronizeDecks(true);
+        if (masterStatus != null) {
+            masterStatus.setText("SYNC A → B (" + bpmA + " BPM)");
+        }
+    }
+
+    void syncBToA() {
+        syncActive = true;
+        masterIsA = false;
+        synchronizeDecks(false);
+        if (masterStatus != null) {
+            masterStatus.setText("SYNC B → A (" + bpmB + " BPM)");
+        }
+    }
+
+    void resetSync() {
+        syncActive = false;
+        setPlaybackTempo(playerA, 1.0f);
+        setPlaybackTempo(playerB, 1.0f);
+        if (masterStatus != null) {
+            masterStatus.setText("SYNC OFF");
+        }
+    }
+
+    void synchronizeDecks(boolean aIsMaster) {
+        if (aIsMaster) {
+            bpmB = bpmA;
+            if (bpmTextB != null) bpmTextB.setText(bpmB + " BPM");
+            if (bpmSeekB != null) bpmSeekB.setProgress(Math.max(0, Math.min(120, bpmB - 60)));
+            setPlaybackTempo(playerB, bpmB / 120f);
+        } else {
+            bpmA = bpmB;
+            if (bpmTextA != null) bpmTextA.setText(bpmA + " BPM");
+            if (bpmSeekA != null) bpmSeekA.setProgress(Math.max(0, Math.min(120, bpmA - 60)));
+            setPlaybackTempo(playerA, bpmA / 120f);
+        }
+    }
+
+    void setPlaybackTempo(MediaPlayer mp, float speed) {
+        try {
+            if (mp != null) {
+                PlaybackParams params = mp.getPlaybackParams();
+                params.setSpeed(Math.max(0.5f, Math.min(2.0f, speed)));
+                mp.setPlaybackParams(params);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void startDisplayUpdates() {
+        updateRunnable = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (playerA != null) {
+                        if (loopA && loopLengthA > 0 && playerA.getCurrentPosition() >= loopStartA + loopLengthA) {
+                            playerA.seekTo(loopStartA);
+                        }
+                        if (waveformA != null && playerA.getDuration() > 0) {
+                            waveformA.setProgress((float) playerA.getCurrentPosition() / playerA.getDuration());
+                        }
+                    }
+                    if (playerB != null) {
+                        if (loopB && loopLengthB > 0 && playerB.getCurrentPosition() >= loopStartB + loopLengthB) {
+                            playerB.seekTo(loopStartB);
+                        }
+                        if (waveformB != null && playerB.getDuration() > 0) {
+                            waveformB.setProgress((float) playerB.getCurrentPosition() / playerB.getDuration());
+                        }
+                    }
+                } catch (Exception ignored) {}
+                handler.postDelayed(this, 50);
+            }
+        };
+        handler.post(updateRunnable);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (updateRunnable != null) {
+            handler.removeCallbacks(updateRunnable);
+        }
+        releaseDeck(true);
+        releaseDeck(false);
+    }
+
+    // CUSTOM VIEWS
+
+    static class WaveformView extends View {
+
+        private final int color;
+        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint cursorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private ArrayList<Float> peaks = new ArrayList<>();
+        private float progress = 0f;
+
+        WaveformView(android.content.Context context, int color) {
+            super(context);
+            this.color = color;
+            barPaint.setColor(color);
+            barPaint.setStrokeWidth(2f);
+            cursorPaint.setColor(Color.WHITE);
+            cursorPaint.setStrokeWidth(3f);
+        }
+
+        void setPeaks(ArrayList<Float> newPeaks) {
+            this.peaks = newPeaks != null ? newPeaks : new ArrayList<>();
+            invalidate();
+        }
+
+        void setProgress(float progress) {
+            this.progress = Math.max(0f, Math.min(1f, progress));
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            float midY = h / 2f;
+            if (!peaks.isEmpty()) {
+                int count = peaks.size();
+                for (int x = 0; x < w; x += 3) {
+                    int idx = (int) ((x / (float) w) * count);
+                    if (idx >= count) idx = count - 1;
+                    float amp = peaks.get(idx);
+                    float barH = Math.max(2f, amp * (h - 6));
+                    canvas.drawLine(x, midY - barH / 2f, x, midY + barH / 2f, barPaint);
+                }
+            }
+
+            float cx = progress * w;
+            canvas.drawLine(cx, 0, cx, h, cursorPaint);
+        }
+    }
+
+    static class JogWheelView extends View {
+
+        private final int color;
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint innerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private OnJogSeekListener listener;
+        private float lastX = 0f;
+        private float lastY = 0f;
+        private float angle = 0f;
+
+        JogWheelView(android.content.Context context, int color) {
+            super(context);
+            this.color = color;
+
+            ringPaint.setStyle(Paint.Style.STROKE);
+            ringPaint.setStrokeWidth(5f);
+            ringPaint.setColor(color);
+
+            innerPaint.setStyle(Paint.Style.FILL);
+            innerPaint.setColor(Color.rgb(25, 30, 40));
+
+            tickPaint.setStyle(Paint.Style.STROKE);
+            tickPaint.setStrokeWidth(3f);
+            tickPaint.setColor(Color.WHITE);
+        }
+
+        void setOnJogSeekListener(OnJogSeekListener listener) {
+            this.listener = listener;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            float cx = w / 2f;
+            float cy = h / 2f;
+            float r = Math.min(cx, cy) - 6f;
+
+            canvas.drawCircle(cx, cy, r, innerPaint);
+            canvas.drawCircle(cx, cy, r, ringPaint);
+
+            double rad = Math.toRadians(angle);
+            float tx = cx + (float) (Math.cos(rad) * (r - 6f));
+            float ty = cy + (float) (Math.sin(rad) * (r - 6f));
+            canvas.drawLine(cx, cy, tx, ty, tickPaint);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            float x = event.getX();
+            float y = event.getY();
+
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                lastX = x;
+                lastY = y;
+                return true;
+            } else if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                float dx = x - lastX;
+                float dy = y - lastY;
+                float delta = dx - dy;
+                angle += delta * 2f;
+                lastX = x;
+                lastY = y;
+                invalidate();
+
+                if (listener != null) {
+                    int dur = listener.getDuration();
+                    int cur = listener.getCurrentPosition();
+                    if (dur > 0) {
+                        int nextPos = Math.max(0, Math.min(dur, cur + (int) (delta * 25)));
+                        listener.onSeek(nextPos);
+                    }
+                }
+                return true;
+            }
+            return super.onTouchEvent(event);
+        }
+    }
+}
+
