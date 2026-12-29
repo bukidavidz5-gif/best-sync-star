@@ -20,6 +20,7 @@ import android.media.audiofx.LoudnessEnhancer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -51,7 +52,6 @@ public class MainActivity extends Activity {
 
     float bpmA = 120.0f, bpmB = 120.0f;
     boolean syncActive = false;
-    // true = A sebessége és basszus/ütemfázisa igazodik B-hez; false = B igazodik A-hoz
     boolean syncTargetIsA = true;
     boolean syncBlinkOn = true;
     long lastBlinkToggleMs = 0L;
@@ -283,12 +283,11 @@ public class MainActivity extends Activity {
         LinearLayout middleRow = hBox(2);
         middleRow.setBaselineAligned(false);
 
-        // Bal oldali oszlop: betöltött zene adatai közvetlenül a bakelit lemez felett + bakelit lemez
         LinearLayout vinylCol = vBox(0);
         TextView metaLbl = labelView("NO TRACK LOADED", 8, TEXT_WHITE, true);
         metaLbl.setBackground(cardDrawable(CARD_BG, BORDER_DIM, 6f, 1));
         metaLbl.setPadding(4, 2, 4, 2);
-        metaLbl.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+        metaLbl.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         metaLbl.setMarqueeRepeatLimit(-1);
         metaLbl.setSelected(true);
         if (first) trackInfoA = metaLbl; else trackInfoB = metaLbl;
@@ -894,4 +893,468 @@ public class MainActivity extends Activity {
             styleButtonState(syncBBtn, DECK_B_COLOR, false);
             return;
         }
-        long now = System.current
+        long now = System.currentTimeMillis();
+        if (now - lastBlinkToggleMs >= 500L) {
+            syncBlinkOn = !syncBlinkOn;
+            lastBlinkToggleMs = now;
+        }
+        styleButtonState(syncABtn, DECK_A_COLOR, syncTargetIsA && syncBlinkOn);
+        styleButtonState(syncBBtn, DECK_B_COLOR, !syncTargetIsA && syncBlinkOn);
+    }
+
+    void setPlaybackTempo(MediaPlayer mp, float speed) {
+        try {
+            if (mp != null) {
+                PlaybackParams params = mp.getPlaybackParams();
+                float clamped = Math.max(0.5f, Math.min(2.0f, speed));
+                if (Math.abs(params.getSpeed() - clamped) > 0.001f) {
+                    params.setSpeed(clamped);
+                    mp.setPlaybackParams(params);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    String formatTime(int ms) {
+        int totalSec = Math.max(0, ms / 1000);
+        return String.format(Locale.US, "%02d:%02d", totalSec / 60, totalSec % 60);
+    }
+
+    void startDisplayUpdates() {
+        updateRunnable = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (playerA != null) {
+                        int curA = playerA.getCurrentPosition();
+                        int durA = playerA.getDuration();
+                        if (loopActiveA && loopLengthA > 0 && curA >= loopStartA + loopLengthA) playerA.seekTo(loopStartA);
+                        if (waveformA != null && durA > 0) waveformA.setProgress((float) curA / durA);
+                        if (vinylA != null && playerA.isPlaying()) {
+                            vinylA.setRotationAngle((curA / 1000f) * 200f);
+                        }
+                        if (timeTextA != null) timeTextA.setText(formatTime(curA) + " / " + (durA > 0 ? formatTime(durA) : "--:--"));
+                    }
+                    if (playerB != null) {
+                        int curB = playerB.getCurrentPosition();
+                        int durB = playerB.getDuration();
+                        if (loopActiveB && loopLengthB > 0 && curB >= loopStartB + loopLengthB) playerB.seekTo(loopStartB);
+                        if (waveformB != null && durB > 0) waveformB.setProgress((float) curB / durB);
+                        if (vinylB != null && playerB.isPlaying()) {
+                            vinylB.setRotationAngle((curB / 1000f) * 200f);
+                        }
+                        if (timeTextB != null) timeTextB.setText(formatTime(curB) + " / " + (durB > 0 ? formatTime(durB) : "--:--"));
+                    }
+                    if (syncActive) {
+                        applySoftBassPhaseNudge();
+                        updateSyncBlinkVisuals();
+                    }
+                } catch (Exception ignored) {}
+                handler.postDelayed(this, 50);
+            }
+        };
+        handler.post(updateRunnable);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (updateRunnable != null) handler.removeCallbacks(updateRunnable);
+        releaseDeck(true);
+        releaseDeck(false);
+    }
+
+    void analyzeAndDecodeTrack(Uri uri, boolean first, String trackName) {
+        new Thread(() -> {
+            MediaExtractor extractor = null;
+            MediaCodec codec = null;
+            ArrayList<Float> peaks = new ArrayList<>();
+            ArrayList<Float> lowEnergies = new ArrayList<>();
+            ArrayList<Integer> frameTimesMs = new ArrayList<>();
+
+            try {
+                extractor = new MediaExtractor();
+                extractor.setDataSource(this, uri, null);
+                int audioTrack = -1;
+                MediaFormat format = null;
+                for (int i = 0; i < extractor.getTrackCount(); i++) {
+                    MediaFormat f = extractor.getTrackFormat(i);
+                    String mime = f.getString(MediaFormat.KEY_MIME);
+                    if (mime != null && mime.startsWith("audio/")) { audioTrack = i; format = f; break; }
+                }
+                if (audioTrack < 0 || format == null) throw new Exception("Nincs audio track");
+                extractor.selectTrack(audioTrack);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                codec = MediaCodec.createDecoderByType(mime);
+                codec.configure(format, null, null, 0);
+                codec.start();
+
+                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+                boolean inputDone = false, outputDone = false;
+                float peak = 0;
+                float bassPeak = 0;
+                float prevLow = 0;
+                int sampleCount = 0;
+
+                while (!outputDone) {
+                    if (!inputDone) {
+                        int inputIndex = codec.dequeueInputBuffer(10000);
+                        if (inputIndex >= 0) {
+                            ByteBuffer input = codec.getInputBuffer(inputIndex);
+                            if (input != null) {
+                                input.clear();
+                                int size = extractor.readSampleData(input, 0);
+                                if (size < 0) {
+                                    codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                                    inputDone = true;
+                                } else {
+                                    codec.queueInputBuffer(inputIndex, 0, size, extractor.getSampleTime(), 0);
+                                    extractor.advance();
+                                }
+                            }
+                        }
+                    }
+                    int outIndex = codec.dequeueOutputBuffer(info, 10000);
+                    if (outIndex >= 0) {
+                        ByteBuffer output = codec.getOutputBuffer(outIndex);
+                        long ptsMs = Math.max(0L, info.presentationTimeUs / 1000L);
+                        if (output != null && info.size > 0) {
+                            output.position(info.offset);
+                            output.limit(info.offset + info.size);
+                            output.order(ByteOrder.LITTLE_ENDIAN);
+                            while (output.remaining() >= 2) {
+                                short sample = output.getShort();
+                                float s = sample / 32768f;
+                                float absS = Math.abs(s);
+                                if (absS > peak) peak = absS;
+
+                                prevLow = prevLow + 0.13f * (s - prevLow);
+                                float absLow = Math.abs(prevLow);
+                                if (absLow > bassPeak) bassPeak = absLow;
+
+                                sampleCount++;
+                                if (sampleCount >= 2048) {
+                                    peaks.add(peak);
+                                    lowEnergies.add(bassPeak);
+                                    frameTimesMs.add((int) ptsMs);
+                                    peak = 0;
+                                    bassPeak = 0;
+                                    sampleCount = 0;
+                                }
+                            }
+                        }
+                        codec.releaseOutputBuffer(outIndex, false);
+                        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true;
+                    }
+                }
+                if (sampleCount > 0) {
+                    peaks.add(peak);
+                    lowEnergies.add(bassPeak);
+                    frameTimesMs.add(frameTimesMs.isEmpty() ? 0 : frameTimesMs.get(frameTimesMs.size() - 1) + 45);
+                }
+
+                ArrayList<Integer> onsetsMs = new ArrayList<>();
+                for (int i = 1; i < lowEnergies.size() - 1; i++) {
+                    float cur = lowEnergies.get(i);
+                    float prev = lowEnergies.get(i - 1);
+                    float next = lowEnergies.get(i + 1);
+                    if (cur > 0.18f && cur >= prev * 1.18f && cur >= next * 0.95f) {
+                        int tMs = frameTimesMs.get(i);
+                        if (onsetsMs.isEmpty() || tMs - onsetsMs.get(onsetsMs.size() - 1) >= 240) {
+                            onsetsMs.add(tMs);
+                        }
+                    }
+                }
+
+                float detectedBpm = estimateBpmFromOnsets(onsetsMs);
+                int totalDur = frameTimesMs.isEmpty() ? 1 : Math.max(1, frameTimesMs.get(frameTimesMs.size() - 1));
+                ArrayList<Integer> grid = buildBeatGrid(onsetsMs, detectedBpm, totalDur);
+                String summaryText = String.format(Locale.US, "%s • %.0f BPM • %s", trackName, detectedBpm, formatTime(totalDur));
+
+                runOnUiThread(() -> {
+                    if (first) {
+                        beatGridMsA = grid;
+                        setDeckBpmValue(true, detectedBpm, true);
+                        if (trackInfoA != null) trackInfoA.setText(summaryText);
+                        if (waveformA != null) {
+                            waveformA.setAnalysisData(peaks, lowEnergies, grid, totalDur);
+                        }
+                        if (statusA != null) statusA.setText(String.format(Locale.US, "ANALYZED %.0f", detectedBpm));
+                    } else {
+                        beatGridMsB = grid;
+                        setDeckBpmValue(false, detectedBpm, true);
+                        if (trackInfoB != null) trackInfoB.setText(summaryText);
+                        if (waveformB != null) {
+                            waveformB.setAnalysisData(peaks, lowEnergies, grid, totalDur);
+                        }
+                        if (statusB != null) statusB.setText(String.format(Locale.US, "ANALYZED %.0f", detectedBpm));
+                    }
+                    if (syncActive) syncFollowerBpm();
+                });
+            } catch (Exception ignored) {
+                runOnUiThread(() -> {
+                    TextView st = first ? statusA : statusB;
+                    if (st != null) st.setText("READY");
+                });
+            } finally {
+                try { if (codec != null) { codec.stop(); codec.release(); } } catch (Exception ignored) {}
+                try { if (extractor != null) extractor.release(); } catch (Exception ignored) {}
+            }
+        }).start();
+    }
+
+    float estimateBpmFromOnsets(ArrayList<Integer> onsetsMs) {
+        if (onsetsMs == null || onsetsMs.size() < 4) return 120.0f;
+
+        float bestScore = -1f;
+        float bestBpm = 120.0f;
+
+        for (float candBpm = 75.0f; candBpm <= 175.0f; candBpm += 0.5f) {
+            float beatMs = 60000f / candBpm;
+            float score = 0f;
+            for (int t : onsetsMs) {
+                float phase = (t % beatMs) / beatMs;
+                float distToBeat = Math.min(phase, 1.0f - phase);
+                if (distToBeat < 0.14f) {
+                    score += (1.0f - distToBeat / 0.14f);
+                }
+            }
+            if (candBpm >= 115f && candBpm <= 145f) score *= 1.04f;
+            if (score > bestScore) {
+                bestScore = score;
+                bestBpm = candBpm;
+            }
+        }
+        return bestBpm;
+    }
+
+    ArrayList<Integer> buildBeatGrid(ArrayList<Integer> onsetsMs, float bpm, int totalDurationMs) {
+        ArrayList<Integer> grid = new ArrayList<>();
+        float beatMs = 60000f / Math.max(60f, bpm);
+
+        int firstBeatMs = 0;
+        if (onsetsMs != null && !onsetsMs.isEmpty()) {
+            int bestAnchor = onsetsMs.get(0);
+            int bestVotes = 0;
+            for (int i = 0; i < Math.min(12, onsetsMs.size()); i++) {
+                int candidateStart = onsetsMs.get(i);
+                int votes = 0;
+                for (int t : onsetsMs) {
+                    float diff = Math.abs((t - candidateStart) % beatMs);
+                    float dist = Math.min(diff, beatMs - diff);
+                    if (dist < beatMs * 0.12f) votes++;
+                }
+                if (votes > bestVotes) {
+                    bestVotes = votes;
+                    bestAnchor = candidateStart;
+                }
+            }
+            firstBeatMs = bestAnchor;
+        }
+
+        int maxMs = Math.max(firstBeatMs + Math.round(beatMs * 16), totalDurationMs + Math.round(beatMs * 4));
+        for (int idx = 0; ; idx++) {
+            int beatPos = Math.round(firstBeatMs + idx * beatMs);
+            if (beatPos > maxMs) break;
+            grid.add(beatPos);
+        }
+        return grid;
+    }
+
+    static class WaveformView extends View {
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint playedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint bassPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint bassMarkerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint beatPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint cursorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private ArrayList<Float> peaks = new ArrayList<>();
+        private ArrayList<Float> bassLevels = new ArrayList<>();
+        private ArrayList<Integer> beatGridMs = new ArrayList<>();
+        private int trackDurationMs = 1;
+        private float progress = 0f;
+
+        WaveformView(android.content.Context context, int color) {
+            super(context);
+            bgPaint.setColor(Color.rgb(12, 16, 22));
+            barPaint.setColor(Color.argb(120, Color.red(color), Color.green(color), Color.blue(color)));
+            barPaint.setStrokeWidth(2f);
+            playedPaint.setColor(color);
+            playedPaint.setStrokeWidth(2.4f);
+            bassPaint.setColor(Color.argb(225, 255, 175, 0));
+            bassPaint.setStrokeWidth(2.6f);
+            bassMarkerPaint.setColor(Color.argb(175, 255, 70, 120));
+            bassMarkerPaint.setStrokeWidth(2f);
+            beatPaint.setColor(Color.argb(80, 255, 255, 255));
+            beatPaint.setStrokeWidth(1.2f);
+            cursorPaint.setColor(Color.WHITE);
+            cursorPaint.setStrokeWidth(3f);
+        }
+
+        void setAnalysisData(ArrayList<Float> newPeaks, ArrayList<Float> newBass, ArrayList<Integer> grid, int durationMs) {
+            this.peaks = newPeaks != null ? newPeaks : new ArrayList<>();
+            this.bassLevels = newBass != null ? newBass : new ArrayList<>();
+            this.beatGridMs = grid != null ? grid : new ArrayList<>();
+            this.trackDurationMs = Math.max(1, durationMs);
+            invalidate();
+        }
+
+        void setProgress(float progress) {
+            this.progress = Math.max(0f, Math.min(1f, progress));
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            canvas.drawRect(0, 0, w, h, bgPaint);
+            float midY = h / 2f, cx = progress * w;
+
+            if (!beatGridMs.isEmpty() && trackDurationMs > 0) {
+                for (int beatMs : beatGridMs) {
+                    float bx = (beatMs / (float) trackDurationMs) * w;
+                    if (bx >= 0f && bx <= w) {
+                        canvas.drawLine(bx, 0, bx, h, beatPaint);
+                    }
+                }
+            }
+
+            if (!peaks.isEmpty()) {
+                int count = peaks.size();
+                for (int x = 0; x < w; x += 3) {
+                    int idx = Math.min(count - 1, (int) ((x / (float) w) * count));
+                    float amp = peaks.get(idx);
+                    float barH = Math.max(2f, amp * (h - 6));
+                    canvas.drawLine(x, midY - barH / 2f, x, midY + barH / 2f, x <= cx ? playedPaint : barPaint);
+
+                    if (!bassLevels.isEmpty()) {
+                        int bIdx = Math.min(bassLevels.size() - 1, idx);
+                        float bassAmp = bassLevels.get(bIdx);
+                        if (bassAmp > 0.16f) {
+                            float bassH = Math.min(h - 4f, Math.max(3f, bassAmp * (h - 4)));
+                            canvas.drawLine(x, h - bassH, x, h - 1f, bassPaint);
+                            if (bassAmp > 0.28f) {
+                                canvas.drawLine(x, 1f, x, 5f, bassMarkerPaint);
+                            }
+                        }
+                    }
+                }
+            }
+            canvas.drawLine(cx, 0, cx, h, cursorPaint);
+        }
+    }
+
+    static class VinylTurntableView extends View {
+        private final Paint vinylBodyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint groovePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint spindlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint armBasePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint armRodPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint needlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private OnJogSeekListener listener;
+        private float lastX = 0f, lastY = 0f;
+        private float rotationAngle = 0f;
+        private boolean tonearmEngaged = false;
+
+        VinylTurntableView(android.content.Context context, int accentColor, boolean isLeftDeck) {
+            super(context);
+
+            vinylBodyPaint.setStyle(Paint.Style.FILL);
+            vinylBodyPaint.setColor(Color.rgb(14, 16, 20));
+
+            groovePaint.setStyle(Paint.Style.STROKE);
+            groovePaint.setStrokeWidth(1.2f);
+            groovePaint.setColor(Color.rgb(38, 44, 54));
+
+            labelPaint.setStyle(Paint.Style.FILL);
+            labelPaint.setColor(accentColor);
+
+            spindlePaint.setStyle(Paint.Style.FILL);
+            spindlePaint.setColor(Color.rgb(220, 226, 235));
+
+            armBasePaint.setStyle(Paint.Style.FILL);
+            armBasePaint.setColor(Color.rgb(65, 75, 92));
+
+            armRodPaint.setStyle(Paint.Style.STROKE);
+            armRodPaint.setStrokeWidth(4f);
+            armRodPaint.setStrokeCap(Paint.Cap.ROUND);
+            armRodPaint.setColor(Color.rgb(215, 222, 232));
+
+            needlePaint.setStyle(Paint.Style.FILL);
+            needlePaint.setColor(Color.rgb(255, 210, 40));
+        }
+
+        void setOnJogSeekListener(OnJogSeekListener listener) { this.listener = listener; }
+
+        void setRotationAngle(float angleDeg) {
+            this.rotationAngle = angleDeg % 360f;
+            invalidate();
+        }
+
+        void setTonearmEngaged(boolean engaged) {
+            this.tonearmEngaged = engaged;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            float platterCx = w * 0.44f;
+            float platterCy = h * 0.52f;
+            float r = Math.min(platterCx - 6f, Math.min(platterCy - 6f, h * 0.44f));
+            if (r <= 8f) return;
+
+            canvas.save();
+            canvas.rotate(rotationAngle, platterCx, platterCy);
+
+            canvas.drawCircle(platterCx, platterCy, r, vinylBodyPaint);
+            for (float frac = 0.42f; frac <= 0.92f; frac += 0.08f) {
+                canvas.drawCircle(platterCx, platterCy, r * frac, groovePaint);
+            }
+
+            canvas.drawCircle(platterCx, platterCy, r * 0.34f, labelPaint);
+            canvas.drawLine(platterCx, platterCy, platterCx + r * 0.92f, platterCy, needlePaint);
+            canvas.drawCircle(platterCx, platterCy, r * 0.08f, spindlePaint);
+
+            canvas.restore();
+
+            float pivotX = w * 0.88f;
+            float pivotY = h * 0.16f;
+            float targetX = tonearmEngaged ? platterCx + r * 0.48f : w * 0.84f;
+            float targetY = tonearmEngaged ? platterCy - r * 0.32f : h * 0.56f;
+
+            canvas.drawLine(pivotX, pivotY, targetX, targetY, armRodPaint);
+            canvas.drawCircle(pivotX, pivotY, 7f, armBasePaint);
+            canvas.drawCircle(targetX, targetY, 4.5f, needlePaint);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            float x = event.getX(), y = event.getY();
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                lastX = x; lastY = y;
+                return true;
+            } else if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                float delta = (x - lastX) - (y - lastY);
+                rotationAngle = (rotationAngle + delta * 2f) % 360f;
+                lastX = x; lastY = y;
+                invalidate();
+                if (listener != null) {
+                    int dur = listener.getDuration(), cur = listener.getCurrentPosition();
+                    if (dur > 0) listener.onSeek(Math.max(0, Math.min(dur, cur + (int) (delta * 25))));
+                }
+                return true;
+            }
+            return super.onTouchEvent(event);
+        }
+    }
+}
